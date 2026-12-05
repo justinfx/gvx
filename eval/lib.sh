@@ -17,4 +17,10 @@ need() {
 }
 
 echo "eval: commit=$(git -C "$EVAL_DIR" describe --always --dirty 2>/dev/null || echo unknown) rungvx=$RUNGVX"
-[ -f "$EVAL_DIR/bin/BUILD" ] && echo "eval: $(cat "$EVAL_DIR/bin/BUILD")"
+if [ -f "$EVAL_DIR/bin/BUILD" ]; then
+  echo "eval: $(cat "$EVAL_DIR/bin/BUILD")"
+fi
+if [ "${EVAL_SKIP_RUNGVX_CHECK:-0}" != 1 ] && [ ! -x "$RUNGVX" ]; then
+  echo "FATAL: RUNGVX is not executable: $RUNGVX (run eval/build.sh first)"
+  exit 1
+fi

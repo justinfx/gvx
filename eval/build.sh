@@ -6,6 +6,7 @@
 #   GO_BIN (from site.env) is used when go is not on PATH.
 
 set -euo pipefail
+EVAL_SKIP_RUNGVX_CHECK=1
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 ROOT=$(cd "$EVAL_DIR/.." && pwd)
 
