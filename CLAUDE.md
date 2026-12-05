@@ -35,7 +35,7 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 
 ## Findings at v0.31.10002026113000 (systrap backend)
 
-- Absolute host symlinks in bind mounts are hidden and return EACCES (`pkg/sentry/fsimpl/hostfs/symlink_rules.go`, `classifyContainedTarget`). Link-farm trees and shell environment bootstraps fail.
+- Absolute (and mount-escaping relative) host symlinks in bind mounts are hidden from listings and return EACCES on lookup; renaming a directory that holds one fails. Gate: `validateSymlinkTarget` (`pkg/sentry/fsimpl/hostfs/workspace_open.go`), called from `entryFromInfoAt`, `classifyDirEntryLocked` and `scanDirHostSymlinksLocked`. Link-farm trees and shell environment bootstraps fail.
 - Host files are created 0600 and directories 0700; guest mode, owner and symlinks live only in `.gvx_meta` (`workspace_open.go`, `inode_unix.go`). Guest chmod/chown/chgrp never reach the host.
 - Unrecorded host files appear as `root:root`, so non-root guests are denied on group-owned paths (`workspace_lookup.go`, `effectiveAttr`).
 - Startup 31 ms vs 387 ms for rootless Docker. Idle sandbox 40 MiB PSS, nothing resident between runs. `--cpus` and `--memory` enforced without cgroup delegation.
@@ -43,10 +43,14 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 - Host-side changes visible within one 200 ms poll; 2 of 83 polls showed a stat size that disagreed with the bytes read.
 - Automounts work (gvx shares the host mount namespace).
 
+## Status
+
+See eval/STATUS.md for current state, results and next steps. Update it at the end of every work session.
+
 ## Patch backlog
 
 1. `kvm-backend`: expose the vendored upstream KVM platform (`pkg/sentry/platform/kvm`) as `--backend=kvm`. Done; under measurement. Next: optional auto-selection (bare metal + usable `/dev/kvm`, else systrap).
-2. `hostfs-absolute-symlinks`: expose absolute host symlinks as guest symlinks resolved in the guest mount view. hostfs already opens host paths with `RESOLVE_NO_SYMLINKS`.
-3. `hostfs-passthrough-writes`: opt-in Linux mode for bind mounts: create with guest mode minus umask, pass chmod through, allow chgrp only to the user's groups, report real host owner/group, no `.gvx_meta`.
-4. `hostfs-create-lookup`: drop the redundant host lookup before `O_CREAT|O_EXCL` in `createTargetLocked` (one NFS round trip per create).
+2. `hostfs-absolute-symlinks`: opt-in `symlinks=host` mount mode; host links shown verbatim and resolved in the guest mount view. See eval/specs/hostfs-absolute-symlinks.md.
+3. `hostfs-passthrough-writes`: opt-in `metadata=host` mount mode plus `--user=host`. See eval/specs/hostfs-passthrough-writes.md.
+4. `hostfs-create-lookup`: create-first instead of lookup-then-create. Model (inference, to confirm with mountstats): gvx sends 3 NFS RPCs per create (LOOKUP, CREATE EXCLUSIVE, SETATTR) vs 2 on the host; the fix saves the LOOKUP. See eval/specs/hostfs-create-lookup.md.
 5. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
