@@ -112,6 +112,8 @@ Updated 2026-12-07.
 
 ## Next tasks, in order
 
+0. Upstream PRs opened 2026-12-07: gfire-sigs/gvx#373 (kvm), #374 (hostfs symlinks), #375 (--user=host), #376 (NFS perf), #377 (overlay host lower + scratch, depends on #374). Follow review comments.
+
 1. Parked: the rest of the cold scandir cost (about 5x warm, about 1250 GETATTR per 2000 new entries). Passing DT_UNKNOWN through to the guest is unlikely to help: gvx reads the host directory ahead of the guest's lstats, so the NFS client sees the same pattern (inference).
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
 3. Fast default-mode stat: explained, parked. phase5c `create_stat` at e11702e2 (measured, N=1000, 2 reps), GETATTR per stat after create in the same process: host 0, gvx-up 0.09, gvx-patched 0.71. Upstream create ends with a sync fstat (GETATTR), which leaves the NFS attribute cache valid, so its stats are free; it pays that RPC at create instead. Our create-first uses O_EXCL, which NFSv3 sends as an exclusive CREATE followed by a SETATTR (host O_EXCL does the same); after it the client cache is invalid, so the next stat pays a GETATTR (mechanism: inference). Phase5 totals, create + stat of 10k: host 23.6 s, ours 24.5 s, upstream 31.0 s. Options if it matters: a sync fstat after create (moves the RPC, no net gain unless every file is stat-ed), or a non-exclusive create when the guest did not ask for O_EXCL (needs another way to tell a new file from an existing one).
