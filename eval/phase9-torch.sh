@@ -2,15 +2,19 @@
 # Phase 9: a small PyTorch workload on the GPU inside gvx (--gpus=all prototype).
 #
 # Runs eval/gpu/torchcheck.py (cuBLAS matmul, cuDNN conv, 50 training steps of
-# a small CNN, 20k tiny kernel launches, pinned copies) in TORCH_IMAGE, which
-# must ship torch with CUDA. The host driver's user-space files are mounted
-# read only as in phase 8. Runs on the host too when HOST_PYTHON can import
-# torch with CUDA.
+# a small CNN, 20k tiny kernel launches, pinned copies) on the host and in gvx.
+#
+# Default: the caller's current environment. Set up a shell whose python3
+# imports torch with CUDA, then run this script. The guest runs IMAGE as the
+# host user, with MOUNT_ROOTS (plus the python prefix and torch directory if
+# outside them) mounted read only with symlinks=host, and the caller's PATH,
+# LD_LIBRARY_PATH, PYTHONPATH, PYTHONHOME, VIRTUAL_ENV and CONDA_PREFIX.
+# With TORCH_IMAGE set, runs that image's python instead (no host env).
+# The host driver's user-space files are mounted read only as in phase 8.
 #
 # Optional env: CASES (default "systrap kvm"), ABI_VERSION (default
-# 570.195.03), TORCH_IMAGE (default pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime;
-# set a pull-through cache path in site.env), HOST_PYTHON (default python3),
-# TIMEOUT (seconds per run, default 900; the first run pulls a large image).
+# 570.195.03), HOST_PYTHON (default python3), TORCH_IMAGE, TIMEOUT (seconds
+# per run, default 900).
 #
 # Writes nothing outside a fresh directory under the tmp allocation, removed
 # at exit.
@@ -21,14 +25,14 @@
 set -u
 
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
-need SAFE_TMP NO_WRITE_PREFIX
+need IMAGE SAFE_TMP NO_WRITE_PREFIX
 GVX="$EVAL_DIR/bin/rungvx-gpu"
 [ -x "$GVX" ] || { echo "FATAL: $GVX missing (run eval/build.sh)"; exit 1; }
 command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit 1; }
 
 CASES=${CASES:-"systrap kvm"}
 ABI_VERSION=${ABI_VERSION:-570.195.03}
-TORCH_IMAGE=${TORCH_IMAGE:-pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime}
+TORCH_IMAGE=${TORCH_IMAGE:-}
 HOST_PYTHON=${HOST_PYTHON:-python3}
 TIMEOUT=${TIMEOUT:-900}
 
@@ -49,7 +53,7 @@ r() {
   printf '%s\n' "$o" | grep -E '^(OK|FAIL)|Error|error' | head -20 | cut -c1-240 | sed 's/^/    /'
 }
 
-echo "image=$TORCH_IMAGE cases=$CASES abi=$ABI_VERSION"
+echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=$ABI_VERSION"
 "$GVX" version </dev/null | head -1
 nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
 
@@ -66,10 +70,33 @@ done
 cp "$EVAL_DIR/gpu/torchcheck.py" "$WD/torchcheck.py"
 V+=(-v "$WD/torchcheck.py:/opt/torchcheck.py:ro")
 
+HOST_OK=0
 if "$HOST_PYTHON" -c 'import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)' >/dev/null 2>&1; then
+  HOST_OK=1
   r host torch "$HOST_PYTHON" "$WD/torchcheck.py"
 else
-  echo "host: $HOST_PYTHON has no torch with CUDA, skipping host baseline"
+  echo "host: $HOST_PYTHON has no torch with CUDA"
+fi
+
+if [ -n "$TORCH_IMAGE" ]; then
+  RUN=("$TORCH_IMAGE" python /opt/torchcheck.py)
+  ENVM=()
+else
+  [ "$HOST_OK" = 1 ] || { echo "FATAL: set up a python3 with torch first, or set TORCH_IMAGE"; exit 1; }
+  PY=$(command -v "$HOST_PYTHON")
+  read -r PREFIX TORCHDIR < <("$PY" -c 'import sys,os,torch; print(os.path.realpath(sys.prefix), os.path.realpath(os.path.dirname(os.path.dirname(torch.__file__))))')
+  echo "python=$PY prefix=$PREFIX torch=$TORCHDIR"
+  read -r -a TOPS <<<"${MOUNT_ROOTS:-}"
+  under() { local t; for t in "${TOPS[@]}"; do case "$1/" in "$t"/*) return 0 ;; esac; done; return 1; }
+  for d in "$PREFIX" "$TORCHDIR" "$(dirname "$PY")"; do under "$d" || TOPS+=("$d"); done
+  ENVM=(--user=host)
+  for t in "${TOPS[@]}"; do ENVM+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
+  for v in PATH LD_LIBRARY_PATH PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX; do
+    [ -n "${!v:-}" ] && ENVM+=(-e "$v=${!v}")
+  done
+  ENVM+=(-e HOME=/tmp)
+  RUN=("$IMAGE" "$PY" /opt/torchcheck.py)
+  echo "mounts: ${TOPS[*]}"
 fi
 
 for c in $CASES; do
@@ -77,8 +104,8 @@ for c in $CASES; do
     systrap|kvm) B=(--backend="$c") ;;
     *) echo "unknown case $c"; continue ;;
   esac
-  G=("$GVX" run "${B[@]}" --gpus=all --gpu-driver-version="$ABI_VERSION" "${V[@]}" "$TORCH_IMAGE")
-  # First run of the first case includes the image pull; run twice to see warm.
-  r "$c" torch1 "${G[@]}" python /opt/torchcheck.py
-  r "$c" torch2 "${G[@]}" python /opt/torchcheck.py
+  G=("$GVX" run "${B[@]}" --gpus=all --gpu-driver-version="$ABI_VERSION" "${ENVM[@]}" "${V[@]}" "${RUN[@]}")
+  # Run twice: the first includes cold loads (and an image pull with TORCH_IMAGE).
+  r "$c" torch1 "${G[@]}"
+  r "$c" torch2 "${G[@]}"
 done
