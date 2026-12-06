@@ -181,6 +181,12 @@ func (w *Workspace) createFileLocked(rel string, perm, uid, gid uint32) (*os.Fil
 			return nil, entry{}, err
 		}
 	}
+	if w.plainNames() {
+		f, e, done, err := w.createFirstLocked(rel, perm, uid, gid)
+		if done {
+			return f, e, err
+		}
+	}
 	_, leaf, err := w.createTargetLocked(rel)
 	if err != nil {
 		return nil, entry{}, err
@@ -200,6 +206,47 @@ func (w *Workspace) createFileLocked(rel string, perm, uid, gid uint32) (*os.Fil
 	if err != nil {
 		return nil, entry{}, err
 	}
+	return w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid)
+}
+
+// createFirstLocked tries the exclusive host create before any host lookup of
+// the name. done is false when the caller must take the lookup path: the name
+// exists and may be host clutter, or the create failed for another reason that
+// the lookup path classifies (NFS can report EACCES for an existing name when
+// O_EXCL skips its lookup).
+//
+// Preconditions: w.mu is held for writing and w.plainNames().
+func (w *Workspace) createFirstLocked(rel string, perm, uid, gid uint32) (f *os.File, e entry, done bool, err error) {
+	if _, r := w.virtualAtLocked(rel); r != nil {
+		return nil, entry{}, true, fs.ErrExist
+	}
+	parent, name := splitParent(rel)
+	leaf, err := w.hostLeaf(parent, name)
+	if err != nil {
+		return nil, entry{}, false, nil
+	}
+	pin, err := w.parentPinLocked(rel)
+	if err != nil {
+		return nil, entry{}, false, nil
+	}
+	defer w.releasePin(pin)
+	f, err = w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) && !w.clutter.candidate(leaf) {
+			return nil, entry{}, true, fs.ErrExist
+		}
+		return nil, entry{}, false, nil
+	}
+	f, e, err = w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid)
+	return f, e, true, err
+}
+
+// finishCreateLocked records a file that openChildAt just created at leaf in
+// the directory that pin holds. On failure it removes the file. The caller
+// keeps the pin.
+//
+// Preconditions: w.mu is held for writing.
+func (w *Workspace) finishCreateLocked(rel, leaf string, pin *dirPin, f *os.File, perm, uid, gid uint32) (*os.File, entry, error) {
 	info, err := w.host.fstat(f)
 	if err == nil && w.hostMeta {
 		info, err = w.fixHostFileMode(f, pin.h, info, want)
