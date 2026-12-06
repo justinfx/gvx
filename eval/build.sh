@@ -19,6 +19,8 @@ export GOTOOLCHAIN=auto GOSUMDB=${GOSUMDB_OVERRIDE:-sum.golang.org} CGO_ENABLED=
 
 mkdir -p "$EVAL_DIR/bin"
 ( cd "$ROOT" && time go build -o "$EVAL_DIR/bin/rungvx" ./cmd/rungvx )
+# bin/rungvx-gpu adds the nvproxy build tag for --gpus (phase8).
+( cd "$ROOT" && go build -tags nvproxy -o "$EVAL_DIR/bin/rungvx-gpu" ./cmd/rungvx )
 
 cat >"$EVAL_DIR/bin/rungvx-kvm" <<WRAP
 #!/bin/sh
