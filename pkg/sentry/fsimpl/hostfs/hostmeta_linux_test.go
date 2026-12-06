@@ -825,3 +825,111 @@ func TestHostMetaXattrs(t *testing.T) {
 		}
 	}
 }
+
+func TestHostMetaSymlinkCreatesHostLink(t *testing.T) {
+	for _, symlinks := range []SymlinkMode{"", SymlinkHost} {
+		t.Run("symlinks="+string(symlinks), func(t *testing.T) {
+			dir := resolvedTempDir(t)
+			ws, err := openWorkspace(dir, false, workspaceOptions{
+				coalesce: defaultCoalesceWindow, metadata: MetadataHost, symlinkMode: symlinks, noOrphanGC: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := mountEnv(t, ws, dir)
+			t.Cleanup(func() {
+				e.root.DecRef(e.ctx)
+				_ = ws.Close()
+			})
+			if err := e.vfsObj.SymlinkAt(e.ctx, e.creds, e.pop("l"), "rel/target"); err != nil {
+				t.Fatalf("symlink l: %v", err)
+			}
+			if err := e.vfsObj.SymlinkAt(e.ctx, e.creds, e.pop("a"), "/abs/target"); err != nil {
+				t.Fatalf("symlink a: %v", err)
+			}
+			for link, want := range map[string]string{"l": "rel/target", "a": "/abs/target"} {
+				if got, err := os.Readlink(e.host(link)); err != nil || got != want {
+					t.Errorf("host readlink %s = %q, %v; want %q", link, got, err, want)
+				}
+			}
+			if v, err := ws.VirtualSymlinks(); err != nil || len(v) != 0 {
+				t.Errorf("VirtualSymlinks() = %v, %v; want none", v, err)
+			}
+			st, err := e.lstat("l")
+			if err != nil {
+				t.Fatalf("lstat l: %v", err)
+			}
+			if st.UID != uint32(os.Getuid()) || st.Mode&linux.S_IFMT != linux.S_IFLNK {
+				t.Errorf("lstat l = uid %d mode %o", st.UID, st.Mode)
+			}
+			_, err = e.lstat("a")
+			if symlinks == SymlinkHost {
+				if err != nil {
+					t.Errorf("lstat a with symlinks=host: %v", err)
+				}
+			} else {
+				wantErrno(t, "lstat of an absolute link without symlinks=host", err, linuxerr.EACCES)
+			}
+		})
+	}
+}
+
+func TestHostMetaRenameKeepsLinksNative(t *testing.T) {
+	setup := func(dir string) {
+		for _, d := range []string{"d", "x", "e"} {
+			if err := os.Mkdir(dir+"/"+d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink("../../x", dir+"/d/up"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/x", dir+"/d/abs"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../y", dir+"/x/up2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := newHostMetaEnv(t, false, setup)
+	if err := e.rename("d", "e/d"); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	for link, want := range map[string]string{"e/d/up": "../../x", "e/d/abs": "/x"} {
+		if got, err := os.Readlink(e.host(link)); err != nil || got != want {
+			t.Errorf("host readlink %s = %q, %v; want %q", link, got, err, want)
+		}
+	}
+	if err := e.vfsObj.RenameAt(e.ctx, e.creds, e.pop("e/d"), e.pop("x"), &vfs.RenameOptions{Flags: linux.RENAME_EXCHANGE}); err != nil {
+		t.Fatalf("exchange: %v", err)
+	}
+	for link, want := range map[string]string{"x/up": "../../x", "x/abs": "/x", "e/d/up2": "../../y"} {
+		if got, err := os.Readlink(e.host(link)); err != nil || got != want {
+			t.Errorf("host readlink %s = %q, %v; want %q", link, got, err, want)
+		}
+	}
+	if v, err := e.ws.VirtualSymlinks(); err != nil || len(v) != 0 {
+		t.Errorf("VirtualSymlinks() = %v, %v; want none", v, err)
+	}
+	assertNoMetaFilesInDir(t, e.dir)
+}
+
+func TestHostMetaHardLinkSharesMode(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("f", []byte("x"))
+	if err := e.link("f", "g"); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if err := e.setStat("g", modeStat(0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostPerm(t, e.host("f")); got != 0o600 {
+		t.Errorf("host mode of f = %o, want 600", got)
+	}
+	if st := e.mustStat("f"); st.Mode&0o7777 != 0o600 {
+		t.Errorf("guest mode of f = %o, want 600", st.Mode&0o7777)
+	}
+	if n := e.ws.meta.size(); n != 0 {
+		t.Errorf("metadata table holds %d records, want 0", n)
+	}
+}

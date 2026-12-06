@@ -532,6 +532,23 @@ func (w *Workspace) symlink(target, rel string, uid, gid uint32) error {
 	if err != nil {
 		return err
 	}
+	if w.hostMeta {
+		// Every target that passed validation becomes a host link, verbatim.
+		// There is no virtual store to fall back to. The owner is the host
+		// user and the group follows the host rule.
+		pin, err := w.parentPinLocked(rel)
+		if err != nil {
+			return err
+		}
+		defer w.releasePin(pin)
+		if err := w.host.symlinkAt(pin.h, leaf, target); err != nil {
+			return err
+		}
+		parent, name := splitParent(rel)
+		w.setAlt(parent, name, leaf)
+		w.addDirNameLocked(parent, name, leaf)
+		return nil
+	}
 	if _, ok := w.canMaterializeSymlinkLocked(rel, leaf, target); ok {
 		if err := w.materializeSymlinkLocked(target, rel, leaf, uid, gid); err == nil {
 			return nil

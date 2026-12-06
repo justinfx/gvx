@@ -236,7 +236,8 @@ func (w *Workspace) exchangeLocked(aRel, bRel string) ([]demotedSymlink, error) 
 		demoteA := false
 		demoteB := false
 
-		if !a.virtual && a.isSymlink() {
+		// Host metadata mode has no virtual store to demote into.
+		if !w.hostMeta && !a.virtual && a.isSymlink() {
 			if !bDestOK {
 				demoteA = true
 			} else if !w.hostSymlinkKeptAtLocked(bRel, bDestLeaf, a.attr.Symlink, overrides, badDstLeaf) {
@@ -256,7 +257,7 @@ func (w *Workspace) exchangeLocked(aRel, bRel string) ([]demotedSymlink, error) 
 				})
 			}
 		}
-		if !b.virtual && b.isSymlink() {
+		if !w.hostMeta && !b.virtual && b.isSymlink() {
 			if !aDestOK {
 				demoteB = true
 			} else if !w.hostSymlinkKeptAtLocked(aRel, aDestLeaf, b.attr.Symlink, overrides, badDstLeaf) {
@@ -278,14 +279,14 @@ func (w *Workspace) exchangeLocked(aRel, bRel string) ([]demotedSymlink, error) 
 		}
 
 		// Scan any host directories being swapped before mutating anything.
-		if !a.virtual && a.isDir() {
+		if !w.hostMeta && !a.virtual && a.isDir() {
 			cands, serr := w.scanDirHostSymlinksLocked(aRel, bRel, overrides, badDstLeaf)
 			if serr != nil {
 				return serr
 			}
 			preCands = append(preCands, cands...)
 		}
-		if !b.virtual && b.isDir() {
+		if !w.hostMeta && !b.virtual && b.isDir() {
 			cands, serr := w.scanDirHostSymlinksLocked(bRel, aRel, overrides, badDstLeaf)
 			if serr != nil {
 				return serr

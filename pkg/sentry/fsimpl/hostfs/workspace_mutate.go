@@ -239,9 +239,14 @@ func (w *Workspace) renameHostEntryLocked(oldRel, newRel string, haveLock bool, 
 
 		switch src.info.kind {
 		case hostKindSymlink:
-			safe := !(dstExists && dst.virtual && w.dstVirtualHostCollidesLocked(newRel))
-			if safe {
-				safe = w.hostSymlinkKeptAtLocked(newRel, dstLeaf, src.attr.Symlink, nil, badDstLeaf)
+			// Host metadata mode has no virtual store to demote into, so the
+			// link keeps its host target.
+			safe := w.hostMeta
+			if !safe {
+				safe = !(dstExists && dst.virtual && w.dstVirtualHostCollidesLocked(newRel))
+				if safe {
+					safe = w.hostSymlinkKeptAtLocked(newRel, dstLeaf, src.attr.Symlink, nil, badDstLeaf)
+				}
 			}
 			if !safe {
 				var derr error
@@ -264,9 +269,13 @@ func (w *Workspace) renameHostEntryLocked(oldRel, newRel string, haveLock bool, 
 
 		case hostKindDir:
 			overrides := map[string]string{newRel: oldRel, oldRel: ""}
-			cands, serr := w.scanDirHostSymlinksLocked(oldRel, newRel, overrides, badDstLeaf)
-			if serr != nil {
-				return serr
+			var cands []hostSymlinkCandidate
+			if !w.hostMeta {
+				var serr error
+				cands, serr = w.scanDirHostSymlinksLocked(oldRel, newRel, overrides, badDstLeaf)
+				if serr != nil {
+					return serr
+				}
 			}
 			demotedRecs, partial, derr := w.demoteCandidatesInPlaceLocked(lf, cands, extraMetaBytes)
 			if derr != nil {
@@ -517,7 +526,7 @@ func (w *Workspace) link(oldRel, newRel string) error {
 			}
 			defer w.releasePin(newPin)
 		}
-		if src.key.isPath() {
+		if src.key.isPath() && !w.hostMeta {
 			if err := w.checkMetaRoom(recKey{}); err != nil {
 				return err
 			}
@@ -529,7 +538,7 @@ func (w *Workspace) link(oldRel, newRel string) error {
 		if err := w.host.linkAt(oldPin.h, srcLeaf, newPin.h, leaf); err != nil {
 			return err
 		}
-		if src.key.isPath() {
+		if src.key.isPath() && !w.hostMeta {
 			w.putRec(recKey{kind: kindPath, path: newRel}, src.attr, newRel)
 		}
 		w.setAlt(newParent, newName, leaf)
