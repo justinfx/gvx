@@ -239,7 +239,7 @@ func (w *Workspace) createFirstLocked(rel string, perm, uid, gid uint32) (f *os.
 //
 // Preconditions: w.mu is held for writing.
 func (w *Workspace) finishCreateLocked(rel, leaf string, pin *dirPin, f *os.File, perm, uid, gid uint32) (*os.File, entry, error) {
-	info, err := w.host.fstat(f)
+	info, err := w.host.fstatCreated(f)
 	if err != nil {
 		_ = f.Close()
 		_ = w.host.unlinkAt(pin.h, leaf)
