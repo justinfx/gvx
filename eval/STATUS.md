@@ -13,6 +13,7 @@ Updated 2026-12-06.
   - gvx unlink: REMOVE 1 + GETATTR 0.07-0.21 + LOOKUP 0-0.32.
   - Implication (inference): create-first (A+B) removes the LOOKUP, leaving 3 vs the host's 2. The extra GETATTR is likely the post-create `fstat` after SETATTR invalidated cached attributes; spec follow-up D moves up.
 - `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`. Measured at 1a8d26f (KVM): gvx-symhost lists 37 entries / 22 links like the host, `/proj/.../tmp` resolves, env bootstrap `rc=0` (723 ms vs host 541 ms). Unpatched gvx unchanged (0 links, EACCES). Rerun at 6795720 with one host-picked link: readlink, follow_link and follow_stat match the host (owner shows 0:0, host 96:1032, as for all unrecorded files). Every phase2 row now matches the host except `mounts_nfs` (guest has no host mount table) and owner.
+- `hostfs-passthrough-writes` (0404797, 9 commits, stacked on `hostfs-absolute-symlinks`): `--mount ...,metadata=host` and `--user=host`. Implemented by a subagent from the spec; reviewed, cross-builds, macOS tests pass. Linux-only tests not yet run. E2E: `eval/phase1b-passthrough.sh`.
 - `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
