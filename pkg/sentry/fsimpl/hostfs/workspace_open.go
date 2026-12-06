@@ -363,30 +363,35 @@ func (w *Workspace) Mkdir(relPath string, mode uint32) error {
 }
 
 // Chmod updates the virtual POSIX mode bits for relPath. The host file mode
-// never changes: the sentry process must keep access to the file.
+// never changes: the sentry process must keep access to the file. In host
+// metadata mode the host file mode changes.
 func (w *Workspace) Chmod(relPath string, mode uint32) error {
 	cleanRel, err := CleanRelativePath(relPath)
 	if err != nil {
 		return err
 	}
 	m := mode & 0o7777
-	return w.setAttr(cleanRel, &m, nil, nil)
+	return w.setAttr(cleanRel, &m, nil, nil, nil)
 }
 
-// Chown updates the virtual POSIX UID and GID for relPath.
+// Chown updates the virtual POSIX UID and GID for relPath. In host metadata
+// mode only the group can change, as the host allows it.
 func (w *Workspace) Chown(relPath string, uid, gid uint32) error {
 	cleanRel, err := CleanRelativePath(relPath)
 	if err != nil {
 		return err
 	}
-	return w.setAttr(cleanRel, nil, &uid, &gid)
+	return w.setAttr(cleanRel, nil, &uid, &gid, nil)
 }
 
 // setAttr changes virtual attributes. A hard-linked file keeps one set of
 // attributes: all its names share one record, except for an entry without a
 // file identity, where setAttr copies the change to every other recorded path
 // of the same host file.
-func (w *Workspace) setAttr(rel string, mode, uid, gid *uint32) error {
+//
+// In host metadata mode the change goes to the host. h is the open host handle
+// of a file description, or nil.
+func (w *Workspace) setAttr(rel string, mode, uid, gid *uint32, h *hostHandle) error {
 	w.maybeRefreshMeta(false)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -396,6 +401,9 @@ func (w *Workspace) setAttr(rel string, mode, uid, gid *uint32) error {
 	e, err := w.lookupLocked(rel)
 	if err != nil {
 		return err
+	}
+	if w.hostMeta {
+		return w.setAttrHostLocked(rel, e, mode, uid, gid, h)
 	}
 	now := time.Now().UnixNano()
 	cur := e.attr

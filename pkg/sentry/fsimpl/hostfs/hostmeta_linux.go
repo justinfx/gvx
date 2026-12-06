@@ -17,6 +17,7 @@
 package hostfs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -36,6 +37,102 @@ func (h *hostRoot) fchmodFile(f *os.File, mode uint32) error {
 		return fmt.Errorf("hostfs: fchmod: %w", err)
 	}
 	return nil
+}
+
+// chmodChildAt implements hostOps.chmodChildAt. The mode goes through fchmod on
+// a descriptor, so no host call names a path: seccomp cannot inspect a path,
+// and Landlock does not cover chmod.
+func (h *hostRoot) chmodChildAt(dir hostDirHandle, name string, isDir bool, mode uint32) error {
+	if err := checkChildName(name); err != nil {
+		return err
+	}
+	if isDir {
+		fd, err := openatRetry(int(dir), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			if errors.Is(err, unix.ELOOP) {
+				return ErrPathTraversal
+			}
+			return fmt.Errorf("hostfs: open directory %q: %w", name, err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := retryEINTR(func() error { return unix.Fchmod(fd, mode) }); err != nil {
+			return fmt.Errorf("hostfs: fchmod %q: %w", name, err)
+		}
+		return nil
+	}
+	f, err := openIn(int(dir), name, name, os.O_RDONLY, 0)
+	if errors.Is(err, unix.EACCES) {
+		f, err = openIn(int(dir), name, name, os.O_WRONLY, 0)
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(h.fchmodFile(f, mode), f.Close())
+}
+
+// chownChildAt implements hostOps.chownChildAt. The O_PATH descriptor of a
+// symbolic link names the link itself, so fchownat with AT_EMPTY_PATH and
+// AT_SYMLINK_NOFOLLOW changes the link and never its target.
+func (h *hostRoot) chownChildAt(dir hostDirHandle, name string, uid, gid int) error {
+	if err := checkChildName(name); err != nil {
+		return err
+	}
+	fd, err := openatRetry(int(dir), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("hostfs: open %q: %w", name, err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return fchownFD(fd, uid, gid)
+}
+
+// chownDirFD implements hostOps.chownDirFD.
+func (h *hostRoot) chownDirFD(dir hostDirHandle, uid, gid int) error {
+	return fchownFD(int(dir), uid, gid)
+}
+
+// fchownFile implements hostOps.fchownFile.
+func (h *hostRoot) fchownFile(f *os.File, uid, gid int) error {
+	return withFileFD(f, func(fd int) error { return fchownFD(fd, uid, gid) })
+}
+
+// fchownFD changes the owner and group of the object that fd names. The flags
+// are the only ones that the seccomp rule of the host file system allows.
+func fchownFD(fd, uid, gid int) error {
+	err := retryEINTR(func() error {
+		return unix.Fchownat(fd, "", uid, gid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+	})
+	if err != nil {
+		return fmt.Errorf("hostfs: fchownat: %w", err)
+	}
+	return nil
+}
+
+// utimensAt implements hostOps.utimensAt.
+func (h *hostRoot) utimensAt(dir hostDirHandle, name string, at, mt hostTime) error {
+	if name != "." {
+		if err := checkChildName(name); err != nil {
+			return err
+		}
+	}
+	ts := []unix.Timespec{at.timespec(), mt.timespec()}
+	err := retryEINTR(func() error {
+		return unix.UtimesNanoAt(int(dir), name, ts, unix.AT_SYMLINK_NOFOLLOW)
+	})
+	if err != nil {
+		return fmt.Errorf("hostfs: set times of %q: %w", name, err)
+	}
+	return nil
+}
+
+// timespec converts t to the argument of utimensat.
+func (t hostTime) timespec() unix.Timespec {
+	switch {
+	case t.now:
+		return unix.Timespec{Nsec: unix.UTIME_NOW}
+	case t.set:
+		return unix.NsecToTimespec(t.t.UnixNano())
+	}
+	return unix.Timespec{Nsec: unix.UTIME_OMIT}
 }
 
 // chmodDirFD implements hostOps.chmodDirFD.

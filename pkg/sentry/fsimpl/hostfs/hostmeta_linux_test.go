@@ -24,10 +24,12 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"z.gfire.dev/gvx/internal/xsys/unix"
 	"z.gfire.dev/gvx/pkg/abi/linux"
 	"z.gfire.dev/gvx/pkg/errors/linuxerr"
+	"z.gfire.dev/gvx/pkg/sentry/kernel/auth"
 	"z.gfire.dev/gvx/pkg/sentry/vfs"
 )
 
@@ -551,5 +553,275 @@ func TestHostMetaTmpfile(t *testing.T) {
 	}
 	if n := e.ws.meta.size(); n != 0 {
 		t.Errorf("metadata table holds %d records, want 0", n)
+	}
+}
+
+func (e *env) setStatAs(creds *auth.Credentials, p string, stat linux.Statx) error {
+	return e.vfsObj.SetStatAt(e.ctx, creds, e.pop(p), &vfs.SetStatOptions{Stat: stat})
+}
+
+func modeStat(m uint32) linux.Statx {
+	return linux.Statx{Mask: linux.STATX_MODE, Mode: uint16(m)}
+}
+
+func TestHostMetaChmodPassesThrough(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("f", []byte("x"))
+	e.mustMkdir("d")
+	for _, p := range []string{"f", "d"} {
+		if err := e.setStat(p, modeStat(0o600)); err != nil {
+			t.Fatalf("chmod %s: %v", p, err)
+		}
+		if got := hostPerm(t, e.host(p)); got != 0o600 {
+			t.Errorf("%s host mode = %o, want 600", p, got)
+		}
+		if st := e.mustStat(p); st.Mode&0o7777 != 0o600 {
+			t.Errorf("%s guest mode = %o, want 600", p, st.Mode&0o7777)
+		}
+	}
+	// The mode of a directory without owner write access still lets the
+	// directory be listed.
+	before := hostPerm(t, e.dir)
+	t.Cleanup(func() { _ = os.Chmod(e.dir, os.FileMode(before)) })
+	if err := e.setStat(".", modeStat(0o750)); err != nil {
+		t.Fatalf("chmod root: %v", err)
+	}
+	if got := hostPerm(t, e.dir); got != 0o750 {
+		t.Errorf("root host mode = %o, want 750", got)
+	}
+}
+
+func TestHostMetaChmodStripsSetuid(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("f", []byte("x"))
+	e.mustMkdir("d")
+	if err := e.setStat("f", modeStat(0o4755)); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	if got := hostPerm(t, e.host("f")); got != 0o755 {
+		t.Errorf("host mode = %o, want 755", got)
+	}
+	if st := e.mustStat("f"); st.Mode&0o7777 != 0o755 {
+		t.Errorf("guest mode = %o, want 755", st.Mode&0o7777)
+	}
+	if err := e.setStat("d", modeStat(0o2755)); err != nil {
+		t.Fatalf("chmod dir: %v", err)
+	}
+	if got := hostPerm(t, e.host("d")); got != 0o2755 {
+		t.Errorf("dir host mode = %o, want 2755", got)
+	}
+}
+
+func TestHostMetaChmodUnopenable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens every file")
+	}
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("f", []byte("x"))
+	if err := os.Chmod(e.host("f"), 0); err != nil {
+		t.Fatal(err)
+	}
+	wantErrno(t, "chmod of a file without owner access", e.setStat("f", modeStat(0o644)), linuxerr.EACCES)
+	if err := os.Chmod(e.host("f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fd := e.mustOpen("f", linux.O_RDONLY)
+	defer fd.DecRef(e.ctx)
+	for _, m := range []uint32{0, 0o644} {
+		if err := fd.SetStat(e.ctx, vfs.SetStatOptions{Stat: modeStat(m)}); err != nil {
+			t.Fatalf("fchmod %o: %v", m, err)
+		}
+		if got := hostPerm(t, e.host("f")); got != m {
+			t.Errorf("host mode = %o, want %o", got, m)
+		}
+	}
+}
+
+func uidStat(uid uint32) linux.Statx {
+	return linux.Statx{Mask: linux.STATX_UID, UID: uid}
+}
+
+func gidStat(gid uint32) linux.Statx {
+	return linux.Statx{Mask: linux.STATX_GID, GID: gid}
+}
+
+func TestHostMetaChownOwnerRefused(t *testing.T) {
+	e, ch := newHostMetaCountEnv(t, nil)
+	e.writeFile("f", []byte("x"))
+	ch.Reset()
+	wantErrno(t, "chown to another uid", e.setStat("f", uidStat(uint32(os.Getuid())+1)), linuxerr.EPERM)
+	if got := ch.Got("chownChildAt"); got != 0 {
+		t.Errorf("chownChildAt calls = %d, want 0", got)
+	}
+	if err := e.setStat("f", uidStat(uint32(os.Getuid()))); err != nil {
+		t.Fatalf("chown to the owner: %v", err)
+	}
+	if got := ch.Got("chownChildAt"); got != 1 {
+		t.Errorf("chownChildAt calls = %d, want 1", got)
+	}
+}
+
+// secondGroup returns a group of the process other than its primary group, or
+// -1.
+func secondGroup(t *testing.T) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g != os.Getgid() {
+			return g
+		}
+	}
+	return -1
+}
+
+func TestHostMetaChgrpMemberAndNonMember(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may change to any group")
+	}
+	g2 := secondGroup(t)
+	if g2 < 0 {
+		t.Skip("the process has no second group")
+	}
+	const foreign = 65533
+	groups, _ := os.Getgroups()
+	for _, g := range groups {
+		if g == foreign {
+			t.Skip("the process is a member of the foreign test group")
+		}
+	}
+	e, ch := newHostMetaCountEnv(t, nil)
+	var extra []auth.KGID
+	for _, g := range groups {
+		extra = append(extra, auth.KGID(g))
+	}
+	hostID := auth.NewUserCredentials(auth.KUID(os.Getuid()), auth.KGID(os.Getgid()), extra, nil, e.creds.UserNamespace)
+	for name, creds := range map[string]*auth.Credentials{"root": e.creds, "host identity": hostID} {
+		p := "f-" + strings.ReplaceAll(name, " ", "-")
+		e.writeFile(p, []byte("x"))
+		if err := e.setStatAs(creds, p, gidStat(uint32(g2))); err != nil {
+			t.Fatalf("%s: chgrp to a member group: %v", name, err)
+		}
+		if got := int(hostStat(t, e.host(p)).Gid); got != g2 {
+			t.Errorf("%s: host gid = %d, want %d", name, got, g2)
+		}
+		before := ch.Got("chownChildAt")
+		wantErrno(t, name+": chgrp to a foreign group", e.setStatAs(creds, p, gidStat(foreign)), linuxerr.EPERM)
+		if got := int(hostStat(t, e.host(p)).Gid); got != g2 {
+			t.Errorf("%s: host gid after refusal = %d, want %d", name, got, g2)
+		}
+		if name == "host identity" && ch.Got("chownChildAt") != before {
+			t.Errorf("%s: the Sentry should refuse before the host call", name)
+		}
+	}
+}
+
+func TestHostMetaChownClearsSetID(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root keeps the set-group-ID bit")
+	}
+	e := newHostMetaEnv(t, false, func(dir string) {
+		if err := os.WriteFile(dir+"/f", []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir+"/f", 0o2755); err != nil {
+			t.Skipf("set-group-ID on a file: %v", err)
+		}
+	})
+	if hostPerm(t, e.host("f"))&0o2000 == 0 {
+		t.Skip("the host refused the set-group-ID bit")
+	}
+	if err := e.setStat("f", uidStat(uint32(os.Getuid()))); err != nil {
+		t.Fatalf("chown: %v", err)
+	}
+	if got := hostPerm(t, e.host("f")); got&0o2000 != 0 {
+		t.Errorf("host mode = %o, want the set-group-ID bit cleared", got)
+	}
+	if st := e.mustStat("f"); st.Mode&0o2000 != 0 {
+		t.Errorf("guest mode = %o, want the set-group-ID bit cleared", st.Mode&0o7777)
+	}
+}
+
+// utimeLogHost records the arguments of utimensAt.
+type utimeLogHost struct {
+	hostBackend
+	mu    sync.Mutex
+	calls []struct{ at, mt hostTime }
+}
+
+func (h *utimeLogHost) utimensAt(dir hostDirHandle, name string, at, mt hostTime) error {
+	h.mu.Lock()
+	h.calls = append(h.calls, struct{ at, mt hostTime }{at, mt})
+	h.mu.Unlock()
+	return h.hostBackend.utimensAt(dir, name, at, mt)
+}
+
+func TestHostMetaUtimeNowReachesHost(t *testing.T) {
+	dir := resolvedTempDir(t)
+	lh := &utimeLogHost{}
+	ws, err := openWorkspace(dir, false, workspaceOptions{
+		coalesce: defaultCoalesceWindow, metadata: MetadataHost, noOrphanGC: true,
+		wrapHost: func(b hostBackend) hostBackend { lh.hostBackend = b; return lh },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := mountEnv(t, ws, dir)
+	t.Cleanup(func() {
+		e.root.DecRef(e.ctx)
+		_ = ws.Close()
+	})
+	e.writeFile("f", []byte("x"))
+	if err := e.setStat("f", linux.Statx{Mask: linux.STATX_ATIME | linux.STATX_MTIME,
+		Atime: linux.StatxTimestamp{Nsec: linux.UTIME_NOW}, Mtime: linux.StatxTimestamp{Nsec: linux.UTIME_NOW}}); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Unix(1_000_000, 0)
+	if err := e.setStat("f", linux.Statx{Mask: linux.STATX_MTIME, Mtime: linux.NsecToStatxTimestamp(want.UnixNano())}); err != nil {
+		t.Fatal(err)
+	}
+	if len(lh.calls) != 2 {
+		t.Fatalf("utimensAt calls = %d, want 2", len(lh.calls))
+	}
+	if c := lh.calls[0]; !c.at.now || !c.mt.now {
+		t.Errorf("UTIME_NOW call = %+v, want now for both times", c)
+	}
+	if c := lh.calls[1]; c.at.set || !c.mt.set || c.mt.now || !c.mt.t.Equal(want) {
+		t.Errorf("explicit call = %+v, want only mtime set to %v", c, want)
+	}
+	if fi, err := os.Lstat(e.host("f")); err != nil || !fi.ModTime().Equal(want) {
+		t.Errorf("host mtime = %v (%v), want %v", fi.ModTime(), err, want)
+	}
+}
+
+func TestHostMetaXattrs(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("f", []byte("x"))
+	if err := unix.Setxattr(e.host("f"), "user.probe", []byte("1"), 0); err != nil {
+		t.Skipf("the volume has no user xattrs: %v", err)
+	}
+	if err := e.vfsObj.SetXattrAt(e.ctx, e.creds, e.pop("f"), &vfs.SetXattrOptions{Name: "user.k", Value: "v"}); err != nil {
+		t.Fatalf("set user.k: %v", err)
+	}
+	buf := make([]byte, 16)
+	n, err := unix.Getxattr(e.host("f"), "user.k", buf)
+	if err != nil || string(buf[:n]) != "v" {
+		t.Errorf("host xattr = %q, %v; want v", buf[:n], err)
+	}
+	got, err := e.vfsObj.GetXattrAt(e.ctx, e.creds, e.pop("f"), &vfs.GetXattrOptions{Name: "user.k", Size: 16})
+	if err != nil || got != "v" {
+		t.Errorf("guest xattr = %q, %v; want v", got, err)
+	}
+	wantErrno(t, "set trusted.k", e.vfsObj.SetXattrAt(e.ctx, e.creds, e.pop("f"), &vfs.SetXattrOptions{Name: "trusted.k", Value: "v"}), linuxerr.EOPNOTSUPP)
+	if err := e.vfsObj.MknodAt(e.ctx, e.creds, e.pop("p"), &vfs.MknodOptions{Mode: linux.S_IFIFO | 0o644}); err != nil {
+		t.Fatal(err)
+	}
+	wantErrno(t, "set user.k on a FIFO", e.vfsObj.SetXattrAt(e.ctx, e.creds, e.pop("p"), &vfs.SetXattrOptions{Name: "user.k", Value: "v"}), linuxerr.EOPNOTSUPP)
+	for _, k := range e.ws.meta.keys() {
+		if r := e.ws.meta.get(k); r != nil && len(r.attr.Xattrs) != 0 {
+			t.Errorf("metadata table holds xattrs for %v", k)
+		}
 	}
 }

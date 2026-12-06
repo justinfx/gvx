@@ -201,6 +201,16 @@ func (w *Workspace) xattrGet(t xattrTarget, name string) ([]byte, error) {
 	if w.closed {
 		return nil, linuxerr.EIO
 	}
+	if w.hostMeta {
+		if !w.nativeXattrFor(t.ino, name) {
+			return nil, linuxerr.EOPNOTSUPP
+		}
+		v, err := w.nativeGetXattr(t, name)
+		if err != nil {
+			return nil, nativeXattrError(err)
+		}
+		return v, nil
+	}
 	if v, ok := w.metaXattrsLocked(t)[name]; ok {
 		return slices.Clone(v), nil
 	}
@@ -226,12 +236,16 @@ func (w *Workspace) xattrList(t xattrTarget) ([]string, error) {
 		return nil, linuxerr.EIO
 	}
 	set := make(map[string]struct{})
-	for name := range w.metaXattrsLocked(t) {
-		set[name] = struct{}{}
+	if !w.hostMeta {
+		for name := range w.metaXattrsLocked(t) {
+			set[name] = struct{}{}
+		}
 	}
 	if w.nativeXattrKind(t.ino) {
 		names, err := w.nativeListXattr(t)
 		switch {
+		case err != nil && w.hostMeta:
+			return nil, nativeXattrError(err)
 		case err == nil:
 			for _, name := range names {
 				if strings.HasPrefix(name, linux.XATTR_USER_PREFIX) {
@@ -257,6 +271,17 @@ func (w *Workspace) xattrSet(t xattrTarget, name string, value []byte, flags uin
 	if err := w.checkXattrWritableLocked(); err != nil {
 		return err
 	}
+	if w.hostMeta {
+		// Only the host holds attributes. The host refuses the rest, and a
+		// refusal never falls back to a store of the guest.
+		if !w.nativeXattrFor(t.ino, name) {
+			return linuxerr.EOPNOTSUPP
+		}
+		if err := w.nativeSetXattr(t, name, value, flags); err != nil {
+			return nativeXattrError(err)
+		}
+		return nil
+	}
 	cur := w.metaXattrsLocked(t)
 	if _, inMeta := cur[name]; !inMeta && w.nativeXattrFor(t.ino, name) {
 		err := w.nativeSetXattr(t, name, value, flags)
@@ -281,6 +306,15 @@ func (w *Workspace) xattrRemove(t xattrTarget, name string) error {
 	defer w.mu.Unlock()
 	if err := w.checkXattrWritableLocked(); err != nil {
 		return err
+	}
+	if w.hostMeta {
+		if !w.nativeXattrFor(t.ino, name) {
+			return linuxerr.EOPNOTSUPP
+		}
+		if err := w.nativeRemoveXattr(t, name); err != nil {
+			return nativeXattrError(err)
+		}
+		return nil
 	}
 	removed := false
 	if next, err := removeXattrMap(w.metaXattrsLocked(t), name); err == nil {

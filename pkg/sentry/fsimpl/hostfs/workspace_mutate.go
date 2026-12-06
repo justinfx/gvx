@@ -691,6 +691,9 @@ func (w *Workspace) Chtimes(relPath string, atime, mtime *time.Time) error {
 }
 
 func (w *Workspace) chtimes(rel string, atime, mtime *time.Time) error {
+	if w.hostMeta {
+		return w.chtimesHost(rel, hostTimeOf(atime, false), hostTimeOf(mtime, false))
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.checkWritableLocked(rel); err != nil {

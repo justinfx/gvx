@@ -23,6 +23,20 @@ import "os"
 
 func (h *hostRoot) fchmodFile(*os.File, uint32) error { return errHostUnsupported }
 
+func (h *hostRoot) chmodChildAt(hostDirHandle, string, bool, uint32) error {
+	return errHostUnsupported
+}
+
+func (h *hostRoot) chownChildAt(hostDirHandle, string, int, int) error { return errHostUnsupported }
+
+func (h *hostRoot) chownDirFD(hostDirHandle, int, int) error { return errHostUnsupported }
+
+func (h *hostRoot) fchownFile(*os.File, int, int) error { return errHostUnsupported }
+
+func (h *hostRoot) utimensAt(hostDirHandle, string, hostTime, hostTime) error {
+	return errHostUnsupported
+}
+
 func (h *hostRoot) chmodDirFD(hostDirHandle, uint32) error { return errHostUnsupported }
 
 func (h *hostRoot) mkdirPermAt(hostDirHandle, string, uint32) error { return errHostUnsupported }

@@ -16,8 +16,10 @@ package hostfs
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"runtime"
+	"time"
 
 	"z.gfire.dev/gvx/pkg/abi/linux"
 )
@@ -200,4 +202,187 @@ func (w *Workspace) tmpInfoLocked(f *os.File, perm uint32) (hostInfo, error) {
 		}
 	}
 	return w.host.fstat(f)
+}
+
+// hostChmodMode returns the mode that a guest chmod sets on the host. It
+// strips the set-user-ID bit always, and the set-group-ID bit on a
+// non-directory, as hostCreateMode does.
+func hostChmodMode(mode uint32, dir bool) uint32 {
+	return hostCreateMode(mode, dir)
+}
+
+// hostTime is one time argument of utimensat: unset, now, or a time.
+type hostTime struct {
+	set, now bool
+	t        time.Time
+}
+
+// hostTimeOf converts the time of a SetStat call. A nil time is unset.
+func hostTimeOf(t *time.Time, now bool) hostTime {
+	switch {
+	case t == nil:
+		return hostTime{}
+	case now:
+		return hostTime{set: true, now: true}
+	}
+	return hostTime{set: true, t: *t}
+}
+
+// chtimesHost sets the host times of rel in host metadata mode. UTIME_NOW
+// reaches the host as such, because the host asks for ownership to set an
+// explicit time and only for write access to set the current time.
+func (w *Workspace) chtimesHost(rel string, at, mt hostTime) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.checkWritableLocked(rel); err != nil {
+		return err
+	}
+	if _, err := w.lookupLocked(rel); err != nil {
+		return err
+	}
+	if rel == "." {
+		return w.host.utimensAt(w.rootPin.h, ".", at, mt)
+	}
+	parent, name := splitParent(rel)
+	leaf, err := w.hostLeaf(parent, name)
+	if err != nil {
+		return err
+	}
+	pin, err := w.parentPinLocked(rel)
+	if err != nil {
+		return err
+	}
+	defer w.releasePin(pin)
+	return w.host.utimensAt(pin.h, leaf, at, mt)
+}
+
+// setAttrHostLocked is setAttr for host metadata mode. The owner never
+// changes: a request for another owner fails with EPERM before any host call.
+// The group goes to the host, whose kernel allows it only for a member of the
+// group. The mode goes to the host without the set-user-ID bit. h is the open
+// handle of a file description, or nil. Callers hold w.mu for writing.
+func (w *Workspace) setAttrHostLocked(rel string, e entry, mode, uid, gid *uint32, h *hostHandle) error {
+	if e.virtual {
+		return errNotPermitted
+	}
+	if uid != nil && *uid != e.info.uid {
+		return errNotPermitted
+	}
+	if uid != nil || gid != nil {
+		g := -1
+		if gid != nil && *gid != e.info.gid {
+			g = int(*gid)
+		}
+		if err := w.chownHostLocked(rel, e, -1, g, h); err != nil {
+			return err
+		}
+	}
+	if mode != nil && !e.isSymlink() {
+		if err := w.chmodHostLocked(rel, e, hostChmodMode(*mode, e.isDir()), h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chownHostLocked changes the owner and group of the entry rel on the host.
+func (w *Workspace) chownHostLocked(rel string, e entry, uid, gid int, h *hostHandle) error {
+	switch {
+	case h != nil:
+		f, err := h.acquire()
+		if err != nil {
+			return err
+		}
+		defer h.release()
+		return w.host.fchownFile(f, uid, gid)
+	case e.isDir():
+		pin, err := w.acquirePin(rel)
+		if err != nil {
+			return err
+		}
+		defer w.releasePin(pin)
+		return w.host.chownDirFD(pin.h, uid, gid)
+	}
+	pin, leaf, err := w.childPinLocked(rel)
+	if err != nil {
+		return err
+	}
+	defer w.releasePin(pin)
+	return w.host.chownChildAt(pin.h, leaf, uid, gid)
+}
+
+// chmodHostLocked changes the mode of the entry rel on the host.
+func (w *Workspace) chmodHostLocked(rel string, e entry, mode uint32, h *hostHandle) error {
+	switch {
+	case h != nil:
+		f, err := h.acquire()
+		if err != nil {
+			return err
+		}
+		defer h.release()
+		return w.host.fchmodFile(f, mode)
+	case e.isDir():
+		pin, err := w.acquirePin(rel)
+		if err != nil {
+			return err
+		}
+		defer w.releasePin(pin)
+		return w.host.chmodDirFD(pin.h, mode)
+	}
+	pin, leaf, err := w.childPinLocked(rel)
+	if err != nil {
+		return err
+	}
+	defer w.releasePin(pin)
+	return w.host.chmodChildAt(pin.h, leaf, false, mode)
+}
+
+// childPinLocked returns the pinned directory that holds the non-directory
+// entry rel and the stored name of the entry. The caller releases the pin.
+func (w *Workspace) childPinLocked(rel string) (*dirPin, string, error) {
+	parent, name := splitParent(rel)
+	leaf, err := w.hostLeaf(parent, name)
+	if err != nil {
+		return nil, "", err
+	}
+	pin, err := w.parentPinLocked(rel)
+	if err != nil {
+		return nil, "", err
+	}
+	return pin, leaf, nil
+}
+
+// setAttrHandle applies a mode or group change through the open handle h of a
+// file that has no name any more, then updates the snapshot of ino that the
+// open files see.
+func (w *Workspace) setAttrHandle(ino *inode, mode, uid, gid *uint32, h *hostHandle) error {
+	if h == nil {
+		return fs.ErrNotExist
+	}
+	info, err := h.fstat(w.host)
+	if err != nil {
+		return err
+	}
+	e := entry{attr: ino.snapshot().attr, info: info}
+	if uid != nil && *uid != info.uid {
+		return errNotPermitted
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return os.ErrClosed
+	}
+	if err := w.setAttrHostLocked("", e, mode, uid, gid, h); err != nil {
+		return err
+	}
+	if info, err = h.fstat(w.host); err != nil {
+		return err
+	}
+	ino.attrMu.Lock()
+	defer ino.attrMu.Unlock()
+	a := &ino.cur.attr
+	a.Mode = a.Mode&linux.S_IFMT | info.perm&0o7777
+	a.UID, a.GID = info.uid, info.gid
+	a.Ctime = info.ctime.UnixNano()
+	return nil
 }

@@ -286,6 +286,31 @@ func (c *countingHost) fchmodFile(f *os.File, mode uint32) error {
 	return c.hostBackend.fchmodFile(f, mode)
 }
 
+func (c *countingHost) chmodChildAt(dir hostDirHandle, name string, isDir bool, mode uint32) error {
+	c.count("chmodChildAt")
+	return c.hostBackend.chmodChildAt(dir, name, isDir, mode)
+}
+
+func (c *countingHost) chownChildAt(dir hostDirHandle, name string, uid, gid int) error {
+	c.count("chownChildAt")
+	return c.hostBackend.chownChildAt(dir, name, uid, gid)
+}
+
+func (c *countingHost) chownDirFD(dir hostDirHandle, uid, gid int) error {
+	c.count("chownDirFD")
+	return c.hostBackend.chownDirFD(dir, uid, gid)
+}
+
+func (c *countingHost) fchownFile(f *os.File, uid, gid int) error {
+	c.count("fchownFile")
+	return c.hostBackend.fchownFile(f, uid, gid)
+}
+
+func (c *countingHost) utimensAt(dir hostDirHandle, name string, at, mt hostTime) error {
+	c.count("utimensAt")
+	return c.hostBackend.utimensAt(dir, name, at, mt)
+}
+
 func (c *countingHost) chmodDirFD(dir hostDirHandle, mode uint32) error {
 	c.count("chmodDirFD")
 	return c.hostBackend.chmodDirFD(dir, mode)
