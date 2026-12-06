@@ -9,6 +9,7 @@
 # the stub processes and the counts mix guest and Sentry syscalls.
 #
 # Modes:
+#   list    os.listdir once on the flat directory of N files (per entry)
 #   lstat   os.lstat on N existing files in a flat directory
 #   walk    os.walk + lstat of every entry under $WALK_ROOT (read only), once
 #   create  open(O_CREAT|O_WRONLY), close
@@ -42,7 +43,10 @@ trap 'rm -rf -- "$WD"' EXIT
 LOOP='import os, sys
 mode, d, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
 done = 0
-if mode == "walk":
+if mode == "list":
+    if n:
+        done = len(os.listdir(d))
+elif mode == "walk":
     if n:
         for root, dirs, files in os.walk(d):
             for e in dirs + files:
@@ -111,6 +115,8 @@ for rt in $RUNTIMES; do
   base=$(trace "$rt" create "$d" 0)
   main=$(trace "$rt" create "$d" "$N")
   report "$rt" create "$base" "$main"
+  main=$(trace "$rt" list "$d" "$N")
+  report "$rt" list "$base" "$main"
   main=$(trace "$rt" lstat "$d" "$N")
   report "$rt" lstat "$base" "$main"
   main=$(trace "$rt" unlink "$d" "$N")

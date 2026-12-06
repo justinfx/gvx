@@ -53,10 +53,11 @@ Updated 2026-12-06.
   - Left: create `fstat` 1 and `statx` 1 per op; lstat and unlink still do about 2 `statx` where the host does 1 (patched mode); the KVM exit cost.
 
 - Second `statx` on lstat/unlink (measured, phase5d DETAIL with stacks): not per op. Workspace open runs `sweepEphemeral` and `sweepStaleMetaTempsLocked`, each a typed listing of the mount root. NFSv3 READDIR leaves most entry types unknown (1899 of 2000), and `parseDirents` stats each unknown entry, so every sandbox start cost one NFS stat per entry of the mount root. Branch `hostfs-sweep-names` lists names only and stats just temp/ephemeral names. Guest `readdir` still uses the typed listing (next).
+- `hostfs-sweep-names` at 4becf31a (measured, phase5d N=2000, patched): `statx` per op lstat 1.95 to 1.00, unlink 1.95 to 1.00, create 1.00, walk 1.23. Totals moved the other way (create 27.2, lstat 8.0, unlink 13.1), outside `statx`; likely scheduler spin noise (inference, not confirmed).
 
 ## Next tasks, in order
 
-1. Re-run phase5d to confirm `hostfs-sweep-names` (lstat/unlink `statx` should drop to 1). The create `fstat` stays: it keys the metadata record. Then check what guest `readdir` costs on a large NFS directory (typed listing stats DT_UNKNOWN entries); tighten `syscallBudget` in `hostcalls_test.go` to lock in the gains.
+1. The create `fstat` stays: it keys the metadata record. Check what guest `readdir` costs on a large NFS directory (typed listing stats DT_UNKNOWN entries); tighten `syscallBudget` in `hostcalls_test.go` to lock in the gains.
 2. Full phase5 run (REPS=3, NFILES=10000) for final numbers.
 3. Squash test-fix commits on feature branches before upstream PRs.
 
