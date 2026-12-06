@@ -457,8 +457,7 @@ func hostFilesystemFilters(access HostFSAccess, vars precompiledseccomp.Values) 
 				seccomp.AnyValue{},
 				seccomp.EqualTo(unix.AT_SYMLINK_NOFOLLOW | unix.AT_NO_AUTOMOUNT),
 			},
-			// hostfs reads the type of a listing entry, and in host
-			// metadata mode the target of an unlink, from the client
+			// hostfs unlink in host metadata mode reads the client
 			// attribute cache.
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
