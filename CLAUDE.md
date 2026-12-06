@@ -31,7 +31,7 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 
 - Ubuntu 22.04, kernel 6.8, 32 threads, 128 GiB, bare metal, `/dev/kvm` usable by the logged-in user, THP `madvise`.
 - Landlock, Yama `ptrace_scope=0`, AppArmor. User cgroup delegates `io memory pids` only (no `cpu`).
-- NFSv3 `sec=sys`. Top-level directories are autofs. Project trees are link farms of absolute symlinks into automounted storage. Access is granted through supplementary groups (about 300 per user) and setgid group directories.
+- NFSv3 `sec=sys`. Top-level directories are autofs. Project trees are link farms of absolute symlinks into automounted storage. Access is granted through supplementary groups (up to 300 per user) and setgid group directories.
 - Rootless Docker 29.8 with `bind-propagation=rslave`, runc, overlay2, slirp4netns, no subuid/subgid range.
 
 ## Findings at v0.31.10002026113000 (systrap backend)
