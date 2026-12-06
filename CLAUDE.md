@@ -55,4 +55,5 @@ See eval/STATUS.md for current state, results and next steps. Update it at the e
 4. `hostfs-create-lookup`: create-first instead of lookup-then-create, and the new file's metadata read from the client cache. Measured with mountstats: create is CREATE + SETATTR, 2 NFS RPCs, as on the host (was 4). See eval/specs/hostfs-create-lookup.md.
 5. `hostfs-sweep-names`: list names only in the startup sweeps (NFSv3 left entry types unknown, so each start stat-ed the whole mount root).
 6. `hostfs-unlink-cached`: stacked on `hostfs-passthrough-writes` and `hostfs-create-lookup`; in `metadata=host` mode unlink reads the client attribute cache. Upstream PR depends on both.
-7. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
+7. `hostfs-dirent-buffer`: 8 KiB getdents chunks on Linux so the NFS client keeps READDIRPLUS; the first listing of 2000 new files 469 -> about 200 us per entry.
+8. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
