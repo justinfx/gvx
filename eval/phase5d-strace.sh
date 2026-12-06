@@ -131,11 +131,16 @@ if [ "${DETAIL:-0}" = 1 ]; then
     for mode in create lstat unlink; do
       out=$(mktemp "$WD/.strace.XXXXXX")
       mapfile -t cmd < <(run_cmd "$rt")
-      strace -f -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$dn" </dev/null >/dev/null 2>&1
+      strace -f ${STACK_FD:+-k} -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$dn" </dev/null >/dev/null 2>&1
       echo "=== D $rt $mode n=$dn: count call(fd, name, flags) = result ==="
       sed -E -e "s#$d#<d>#g" -e "s#$WD#<wd>#g" -e 's/^[0-9]+ +//' -e 's/f[0-9]{6}/fN/g' \
         -e 's/\{stx_mask.*\) = /{...}) = /; s/0x[0-9a-f]+/ADDR/g; s/= [0-9]+$/= OK/' "$out" |
         grep -E '^(statx|newfstatat|openat2|unlinkat)\(' | sort | uniq -c | sort -rn | head -15
+      if [ -n "${STACK_FD:-}" ]; then
+        echo "--- first stack of statx($STACK_FD, \"f...\") ---"
+        awk -v fd="$STACK_FD" '/^[0-9]+ / { if (shown) exit; p = index($0, "statx(" fd ", \"f") > 0; if (p) shown = 1 } p' "$out" |
+          sed -E 's/^ > [^(]*\(/  /; s/\+0x[0-9a-f]+\) \[0x[0-9a-f]+\]$//' | grep -v 'runtime\.\|syscall\.' | head -30
+      fi
       rm -f -- "$out"
     done
   done
