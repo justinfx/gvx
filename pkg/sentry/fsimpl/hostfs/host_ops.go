@@ -33,4 +33,42 @@ type hostOps interface {
 	// returns it open for reading and writing. The host removes the file when
 	// the last descriptor closes. Only Linux implements it.
 	openAnonAt(dir hostDirHandle) (*os.File, error)
+
+	// fchmodFile sets the mode of an open file. Only Linux implements it, for
+	// the host metadata mode.
+	fchmodFile(f *os.File, mode uint32) error
+
+	// chmodChildAt sets the mode of the regular file or directory name in
+	// dir. It opens the entry beneath dir without following a link and calls
+	// fchmod(2) on the descriptor. A file that the owner can neither read nor
+	// write fails with EACCES. Only Linux implements it.
+	chmodChildAt(dir hostDirHandle, name string, isDir bool, mode uint32) error
+
+	// chownChildAt sets the group, and the owner when uid is not -1, of the
+	// entry name in dir, including a symbolic link. -1 keeps a value. Only
+	// Linux implements it.
+	chownChildAt(dir hostDirHandle, name string, uid, gid int) error
+
+	// chownDirFD is chownChildAt for the directory that dir names.
+	chownDirFD(dir hostDirHandle, uid, gid int) error
+
+	// fchownFile is chownChildAt for an open file.
+	fchownFile(f *os.File, uid, gid int) error
+
+	// utimensAt sets the times of name in dir like chtimesAt, and keeps
+	// UTIME_NOW, which needs write permission instead of ownership. The name
+	// "." sets the times of dir itself. Only Linux implements it.
+	utimensAt(dir hostDirHandle, name string, at, mt hostTime) error
+
+	// chmodDirFD sets the mode of the directory that dir names. Only Linux
+	// implements it.
+	chmodDirFD(dir hostDirHandle, mode uint32) error
+
+	// mkdirPermAt is mkdirAt with an explicit mode. Only Linux implements it.
+	mkdirPermAt(dir hostDirHandle, name string, perm uint32) error
+
+	// hasDefaultACL reports whether the directory carries a default POSIX
+	// ACL. The host kernel then ignores the umask of the process on create.
+	// An error of any kind answers false.
+	hasDefaultACL(dir hostDirHandle) bool
 }

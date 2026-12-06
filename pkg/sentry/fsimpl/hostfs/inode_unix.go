@@ -375,22 +375,23 @@ func (h *hostRoot) mkdir(rel string) error {
 		return err
 	}
 	defer release()
-	return mkdirIn(parent, name, rel)
+	return mkdirIn(parent, name, rel, 0o700)
 }
 
 func (h *hostRoot) mkdirAt(dir hostDirHandle, name string) error {
 	if err := checkChildName(name); err != nil {
 		return err
 	}
-	return mkdirIn(int(dir), name, name)
+	return mkdirIn(int(dir), name, name, 0o700)
 }
 
-// mkdirIn creates the directory name inside the descriptor parent. The path
-// rel only labels errors.
-func mkdirIn(parent int, name, rel string) error {
-	// Host directories stay owner-only: guest permissions are virtual and the
-	// sentry process must always be able to traverse what it created.
-	if err := retryEINTR(func() error { return unix.Mkdirat(parent, name, 0o700) }); err != nil {
+// mkdirIn creates the directory name inside the descriptor parent with the
+// mode perm. The path rel only labels errors. Directories that the guest
+// creates in the default metadata mode stay owner-only: guest permissions are
+// virtual and the sentry process must always be able to traverse what it
+// created.
+func mkdirIn(parent int, name, rel string, perm uint32) error {
+	if err := retryEINTR(func() error { return unix.Mkdirat(parent, name, perm) }); err != nil {
 		return fmt.Errorf("hostfs: mkdir %q: %w", rel, err)
 	}
 	return nil

@@ -121,6 +121,66 @@ func hostfsSymlinkMode(mode SymlinkMode) hostfs.SymlinkMode {
 	}
 }
 
+// MetadataMode selects where hostfs keeps file metadata for a host directory
+// mount.
+type MetadataMode string
+
+const (
+	// MetadataVirtual keeps guest modes, owners and symbolic links in
+	// .gvx_meta. Host files stay owner-only. It is the default when the mode
+	// is empty.
+	MetadataVirtual MetadataMode = "virtual"
+
+	// MetadataHost passes modes, group changes, symbolic links and timestamps
+	// to the host and reports the real host owner, group and mode. A guest
+	// write then behaves like a write by the host user, so use it for trusted
+	// workloads or read-only mounts: guest code can leave group-writable files
+	// and symbolic links with any target on the host. Linux hosts only.
+	MetadataHost MetadataMode = "host"
+)
+
+func parseMetadataMode(mode MetadataMode) (MetadataMode, error) {
+	switch mode {
+	case "", MetadataVirtual:
+		return MetadataVirtual, nil
+	case MetadataHost:
+		return MetadataHost, nil
+	default:
+		return "", fmt.Errorf("unsupported Metadata %q (use %q or %q)", mode, MetadataVirtual, MetadataHost)
+	}
+}
+
+// checkMetadataModeHost rejects MetadataHost on hosts other than Linux.
+func checkMetadataModeHost(mode MetadataMode) error {
+	if mode == MetadataHost && runtime.GOOS != "linux" {
+		return fmt.Errorf("metadata=%s is supported on Linux hosts only", MetadataHost)
+	}
+	return nil
+}
+
+// checkMetadataHostCombination rejects the settings that metadata=host
+// excludes: an external MetaDir, and a symlink mode that keeps links in
+// .gvx_meta.
+func checkMetadataHostCombination(mode MetadataMode, metaDir string, symlinks SymlinkMode) error {
+	if mode != MetadataHost {
+		return nil
+	}
+	if metaDir != "" {
+		return fmt.Errorf("Metadata %q cannot be combined with MetaDir", MetadataHost)
+	}
+	if symlinks != "" && symlinks != SymlinkHost {
+		return fmt.Errorf("Metadata %q cannot be combined with SymlinkMode %q (use %q or leave it empty)", MetadataHost, symlinks, SymlinkHost)
+	}
+	return nil
+}
+
+func hostfsMetadataMode(mode MetadataMode) hostfs.MetadataMode {
+	if mode == MetadataHost {
+		return hostfs.MetadataHost
+	}
+	return hostfs.MetadataVirtual
+}
+
 // Mount describes one extra guest mount. New opens the host directory or the
 // host file of a bind mount, or the image of a volume mount, before the host
 // lockdown.
@@ -201,6 +261,13 @@ type Mount struct {
 	// with absolute or escaping targets. Multiple mounts of the same host
 	// directory must agree on their effective SymlinkMode.
 	SymlinkMode SymlinkMode
+
+	// Metadata selects where hostfs keeps modes, owners and symbolic links for
+	// directory bind mounts. Empty defaults to MetadataVirtual. MetadataHost
+	// (Linux only) excludes MetaDir, and a SymlinkMode other than empty or
+	// SymlinkHost. Multiple mounts of the same host directory must agree on
+	// their effective Metadata, and nested host directories must too.
+	Metadata MetadataMode
 }
 
 type cappedVolumeBinding struct {
@@ -328,7 +395,8 @@ func isHostPathSource(src string) bool {
 // ParseMount parses the value of a --mount flag. The keys are type (bind,
 // volume, tmpfs, or overlay; volume when absent), src or source, dst,
 // destination, or target, upper, readonly or ro, size, ephemeral, tmpfs-size,
-// driver, and symlinks (virtual, contained, or host). A bind source must already exist. A volume or overlay source
+// driver, symlinks (virtual, contained, or host), and metadata (virtual or
+// host). A bind source must already exist. A volume or overlay source
 // with a path separator sets ImagePath; any other volume or overlay source is
 // a volume name.
 func ParseMount(spec string) (Mount, error) {
@@ -350,6 +418,8 @@ func ParseMount(spec string) (Mount, error) {
 		driver        string
 		symlinks      string
 		hasSymlinks   bool
+		metadata      string
+		hasMetadata   bool
 		readOnly      bool
 	)
 	for _, field := range fields {
@@ -411,6 +481,22 @@ func ParseMount(spec string) (Mount, error) {
 			}
 			hasSymlinks = true
 			symlinks = val
+		case "metadata":
+			if hasMetadata {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: duplicate metadata option", spec)
+			}
+			val := strings.ToLower(strings.TrimSpace(value))
+			if !hasValue || val == "" {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata requires a value", spec)
+			}
+			if _, merr := parseMetadataMode(MetadataMode(val)); merr != nil {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: %w", spec, merr)
+			}
+			if merr := checkMetadataModeHost(MetadataMode(val)); merr != nil {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: %w", spec, merr)
+			}
+			hasMetadata = true
+			metadata = val
 		default:
 			return Mount{}, fmt.Errorf("gvx: invalid mount %q: unsupported key %q", spec, key)
 		}
@@ -449,7 +535,13 @@ func ParseMount(spec string) (Mount, error) {
 			return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks applies to directory bind mounts and hostfs volumes only", spec)
 		}
 	}
-	m := Mount{Kind: kind, GuestPath: dst, ReadOnly: readOnly, Driver: MountDriver(driver), Ephemeral: ephemeral, SymlinkMode: SymlinkMode(symlinks)}
+	if hasMetadata && kind != MountBind {
+		return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata applies to directory bind mounts only", spec)
+	}
+	if hasMetadata && metadata == string(MetadataHost) && hasSymlinks && SymlinkMode(symlinks) != SymlinkHost {
+		return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata=host cannot be combined with symlinks=%s", spec, symlinks)
+	}
+	m := Mount{Kind: kind, GuestPath: dst, ReadOnly: readOnly, Driver: MountDriver(driver), Ephemeral: ephemeral, SymlinkMode: SymlinkMode(symlinks), Metadata: MetadataMode(metadata)}
 	if hasVolSize {
 		sz, sizeErr := parseVolumeSize(volSize)
 		if sizeErr != nil {
@@ -679,6 +771,20 @@ func (c *Config) validateMounts() error {
 		}
 		if err := checkSymlinkModeHost(c.WorkspaceSymlinkMode); err != nil {
 			return fmt.Errorf("%w: WorkspaceSymlinkMode: %w", ErrInvalidConfig, err)
+		}
+	}
+	if c.WorkspaceMetadata != "" {
+		if c.WorkspacePath == "" {
+			return fmt.Errorf("%w: WorkspaceMetadata requires WorkspacePath", ErrInvalidConfig)
+		}
+		if _, err := parseMetadataMode(c.WorkspaceMetadata); err != nil {
+			return fmt.Errorf("%w: WorkspaceMetadata: %w", ErrInvalidConfig, err)
+		}
+		if err := checkMetadataModeHost(c.WorkspaceMetadata); err != nil {
+			return fmt.Errorf("%w: WorkspaceMetadata: %w", ErrInvalidConfig, err)
+		}
+		if err := checkMetadataHostCombination(c.WorkspaceMetadata, c.WorkspaceMetaDir, c.WorkspaceSymlinkMode); err != nil {
+			return fmt.Errorf("%w: WorkspaceMetadata: %w", ErrInvalidConfig, err)
 		}
 	}
 	if c.WorkspacePath != "" {
@@ -937,6 +1043,20 @@ func (m Mount) validate() error {
 			return errors.New("SymlinkMode applies to directory bind mounts and hostfs volumes only")
 		}
 	}
+	if m.Metadata != "" {
+		if _, err := parseMetadataMode(m.Metadata); err != nil {
+			return err
+		}
+		if err := checkMetadataModeHost(m.Metadata); err != nil {
+			return err
+		}
+		if m.Kind != MountBind {
+			return errors.New("Metadata applies to directory bind mounts only")
+		}
+		if err := checkMetadataHostCombination(m.Metadata, m.MetaDir, m.SymlinkMode); err != nil {
+			return err
+		}
+	}
 	if m.hasOverlayUpper() && m.Kind != MountOverlay {
 		return errors.New("UpperVolumeName and UpperImagePath apply to overlay mounts only")
 	}
@@ -1033,6 +1153,8 @@ func (m Mount) validateBindSource() error {
 		return fmt.Errorf("bind source %q is a regular file: MetaDir applies to directory mounts only", m.HostPath)
 	case kind == hostPathFile && m.SymlinkMode != "":
 		return fmt.Errorf("bind source %q is a regular file: SymlinkMode applies to directory mounts only", m.HostPath)
+	case kind == hostPathFile && m.Metadata != "":
+		return fmt.Errorf("bind source %q is a regular file: Metadata applies to directory mounts only", m.HostPath)
 	}
 	return nil
 }
@@ -1231,6 +1353,7 @@ func (c Config) mountList() []Mount {
 			ReadOnly:    c.WorkspaceReadOnly,
 			MetaDir:     c.WorkspaceMetaDir,
 			SymlinkMode: c.WorkspaceSymlinkMode,
+			Metadata:    c.WorkspaceMetadata,
 		})
 	}
 	return append(list, c.Mounts...)
@@ -1324,6 +1447,7 @@ func (s *Sandbox) validateHostMountPlacements(mounts []Mount) (map[int]string, e
 		metaPath    string // resolved external MetaDir, or "" when in-workspace
 		effMeta     string // metaPath when non-empty, else hostPath
 		symlinkMode SymlinkMode
+		metadata    MetadataMode
 	}
 	var placements []hostMountPlacement
 	normMeta := make(map[int]string)
@@ -1364,7 +1488,14 @@ func (s *Sandbox) validateHostMountPlacements(mounts []Mount) (map[int]string, e
 		if isFile && m.SymlinkMode != "" {
 			return nil, fmt.Errorf("gvx: mount %s is a regular file and does not support SymlinkMode: %w", m.GuestPath, ErrInvalidConfig)
 		}
+		if isFile && m.Metadata != "" {
+			return nil, fmt.Errorf("gvx: mount %s is a regular file and does not support Metadata: %w", m.GuestPath, ErrInvalidConfig)
+		}
 		effSymlinkMode, err := parseSymlinkMode(m.SymlinkMode)
+		if err != nil {
+			return nil, fmt.Errorf("gvx: mount %s: %w: %w", m.GuestPath, err, ErrInvalidConfig)
+		}
+		effMetadata, err := parseMetadataMode(m.Metadata)
 		if err != nil {
 			return nil, fmt.Errorf("gvx: mount %s: %w: %w", m.GuestPath, err, ErrInvalidConfig)
 		}
@@ -1404,6 +1535,12 @@ func (s *Sandbox) validateHostMountPlacements(mounts []Mount) (map[int]string, e
 				if sameHost && effSymlinkMode != prev.symlinkMode {
 					return nil, fmt.Errorf("gvx: mounts %s and %s share host path %q with conflicting SymlinkMode settings: %w", prev.guestPath, m.GuestPath, hostPath, ErrInvalidConfig)
 				}
+				if sameHost && effMetadata != prev.metadata {
+					return nil, fmt.Errorf("gvx: mounts %s and %s share host path %q with conflicting Metadata settings: %w", prev.guestPath, m.GuestPath, hostPath, ErrInvalidConfig)
+				}
+				if !sameHost && effMetadata != prev.metadata && (hostPathContainsStrict(hostPath, prev.hostPath) || hostPathContainsStrict(prev.hostPath, hostPath)) {
+					return nil, fmt.Errorf("gvx: mounts %s and %s nest host paths with different Metadata settings: %w", prev.guestPath, m.GuestPath, ErrInvalidConfig)
+				}
 				if !sameHost && sameEff {
 					return nil, fmt.Errorf("gvx: mounts %s and %s target distinct host directories with the same metadata directory: %w", prev.guestPath, m.GuestPath, ErrInvalidConfig)
 				}
@@ -1430,6 +1567,7 @@ func (s *Sandbox) validateHostMountPlacements(mounts []Mount) (map[int]string, e
 			metaPath:    metaPath,
 			effMeta:     effMeta,
 			symlinkMode: effSymlinkMode,
+			metadata:    effMetadata,
 		})
 		normMeta[i] = metaPath
 	}
@@ -1623,6 +1761,9 @@ func (s *Sandbox) openMountsWithMode(forRestore bool) error {
 			if isFile && m.SymlinkMode != "" {
 				return fmt.Errorf("gvx: mount %s is a regular file and does not support SymlinkMode: %w", m.GuestPath, ErrInvalidConfig)
 			}
+			if isFile && m.Metadata != "" {
+				return fmt.Errorf("gvx: mount %s is a regular file and does not support Metadata: %w", m.GuestPath, ErrInvalidConfig)
+			}
 			metaDir := normMeta[idx]
 			sm.hostPath = hostPath
 			sm.hostFile = isFile
@@ -1630,13 +1771,14 @@ func (s *Sandbox) openMountsWithMode(forRestore bool) error {
 			ws, ok := shared[key]
 			if !ok {
 				var openSymMode hostfs.SymlinkMode
-				if !isFile {
+				if !isFile && m.SymlinkMode != "" {
 					openSymMode = hostfsSymlinkMode(m.SymlinkMode)
 				}
 				ws, err = hostfs.OpenWorkspaceWithOptions(hostPath, hostfs.OpenOptions{
 					ReadOnly:    m.ReadOnly,
 					MetaDir:     metaDir,
 					SymlinkMode: openSymMode,
+					Metadata:    hostfsMetadataMode(m.Metadata),
 					RestoreMode: forRestore,
 				})
 				if err != nil {

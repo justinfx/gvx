@@ -172,7 +172,7 @@ func (w *Workspace) orphanPass() {
 // orphanStep runs one step of the current pass. It reports whether the pass
 // has more steps or a confirming pass is due.
 func (w *Workspace) orphanStep() bool {
-	if w.readOnly || w.single != "" || w.pendingConversion() {
+	if w.readOnly || w.volatileMeta() || w.pendingConversion() {
 		return false
 	}
 	c := &w.orphans

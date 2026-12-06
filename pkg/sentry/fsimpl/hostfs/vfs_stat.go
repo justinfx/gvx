@@ -64,7 +64,7 @@ func (d *dentry) setStat(ctx context.Context, creds *auth.Credentials, mnt *vfs.
 	if err := d.applyTruncateStat(opts, e, h); err != nil {
 		return err
 	}
-	if err := d.applyModeAndOwnerStat(opts, e); err != nil {
+	if err := d.applyModeAndOwnerStat(opts, e, h); err != nil {
 		return err
 	}
 	if err := d.applyTimestampStat(&opts.Stat); err != nil {
@@ -91,7 +91,7 @@ func (d *dentry) applyTruncateStat(opts *vfs.SetStatOptions, e entry, h *hostHan
 	return d.inode.truncate(d, h, int64(opts.Stat.Size))
 }
 
-func (d *dentry) applyModeAndOwnerStat(opts *vfs.SetStatOptions, e entry) error {
+func (d *dentry) applyModeAndOwnerStat(opts *vfs.SetStatOptions, e entry, h *hostHandle) error {
 	stat := &opts.Stat
 	var mode, uid, gid *uint32
 	if stat.Mask&linux.STATX_MODE != 0 {
@@ -104,7 +104,9 @@ func (d *dentry) applyModeAndOwnerStat(opts *vfs.SetStatOptions, e entry) error 
 	if stat.Mask&linux.STATX_GID != 0 {
 		gid = &stat.GID
 	}
-	if opts.ClearPrivs && !d.inode.isDir() {
+	// The host kernel clears the set-user-ID and set-group-ID bits itself on
+	// truncate, write and chown, so host metadata mode ignores ClearPrivs.
+	if opts.ClearPrivs && !d.inode.isDir() && !d.fs.ws.hostMeta {
 		m := clearSUIDAndSGID(uint32(e.attr.Mode)) & 0o7777
 		if mode != nil {
 			m = clearSUIDAndSGID(*mode|e.attr.Mode&linux.S_IFMT) & 0o7777
@@ -114,7 +116,7 @@ func (d *dentry) applyModeAndOwnerStat(opts *vfs.SetStatOptions, e entry) error 
 	if mode == nil && uid == nil && gid == nil {
 		return nil
 	}
-	return d.setAttr(mode, uid, gid)
+	return d.setAttr(mode, uid, gid, h)
 }
 
 func (d *dentry) applyTimestampStat(stat *linux.Statx) error {
@@ -135,7 +137,14 @@ func (d *dentry) applyTimestampStat(stat *linux.Statx) error {
 		return linuxerr.ENOENT
 	}
 	d.inode.guestBegin()
-	err := d.fs.ws.chtimes(d.path(), at, mt)
+	var err error
+	if d.fs.ws.hostMeta {
+		err = d.fs.ws.chtimesHost(d.path(),
+			hostTimeOf(at, stat.Atime.Nsec == linux.UTIME_NOW),
+			hostTimeOf(mt, stat.Mtime.Nsec == linux.UTIME_NOW))
+	} else {
+		err = d.fs.ws.chtimes(d.path(), at, mt)
+	}
 	d.inode.guestEndPath(d.path())
 	if err != nil {
 		return translateHostError(err)
@@ -151,12 +160,18 @@ func (d *dentry) isDead() bool {
 
 // setAttr changes virtual attributes. A dentry that no longer has a name
 // updates only the inode snapshot that open files see.
-func (d *dentry) setAttr(mode, uid, gid *uint32) error {
+func (d *dentry) setAttr(mode, uid, gid *uint32, h *hostHandle) error {
 	if !d.isDead() {
-		if err := d.fs.ws.setAttr(d.path(), mode, uid, gid); err != nil {
+		if err := d.fs.ws.setAttr(d.path(), mode, uid, gid, h); err != nil {
 			return translateHostError(err)
 		}
 		d.inode.invalidateMeta()
+		return nil
+	}
+	if d.fs.ws.hostMeta {
+		if err := d.fs.ws.setAttrHandle(d.inode, mode, uid, gid, h); err != nil {
+			return translateHostError(err)
+		}
 		return nil
 	}
 	d.inode.attrMu.Lock()

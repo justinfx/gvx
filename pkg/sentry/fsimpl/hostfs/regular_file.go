@@ -295,11 +295,12 @@ func (fd *regularFD) pwrite(ctx context.Context, src usermem.IOSequence, offset 
 	if err != nil {
 		return n, offset + n, translateHostError(err)
 	}
-	// As with Linux, writing clears the set-user-ID and set-group-ID bits.
-	if n > 0 {
+	// As with Linux, writing clears the set-user-ID and set-group-ID bits. In
+	// host metadata mode the host kernel does it.
+	if n > 0 && !d.fs.ws.hostMeta {
 		if mode := uint32(ino.mode()); clearSUIDAndSGID(mode) != mode {
 			m := clearSUIDAndSGID(mode) & 0o7777
-			if err := d.setAttr(&m, nil, nil); err != nil {
+			if err := d.setAttr(&m, nil, nil, nil); err != nil {
 				return 0, offset, err
 			}
 			_ = d.refresh()

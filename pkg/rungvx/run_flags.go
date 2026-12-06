@@ -253,7 +253,7 @@ func (f *sandboxFlagValues) registerTargetAndMountFlags(fs *flag.FlagSet) {
 	registerAlias([]string{"v", "volume"}, func(n string) {
 		fs.Var(&f.volumeFlags, n, "Mount a host directory, one host file, or a named volume (an ext4 image file): src:dst[:ro|rw]")
 	})
-	fs.Var(&f.mountFlags, "mount", "Mount with Docker syntax: type=bind|volume|tmpfs|overlay,src=...,dst=...[,upper=...][,size=...][,ephemeral][,tmpfs-size=...][,readonly][,driver=ext4lite|hostfs][,symlinks=virtual|contained|host]")
+	fs.Var(&f.mountFlags, "mount", "Mount with Docker syntax: type=bind|volume|tmpfs|overlay,src=...,dst=...[,upper=...][,size=...][,ephemeral][,tmpfs-size=...][,readonly][,driver=ext4lite|hostfs][,symlinks=virtual|contained|host][,metadata=virtual|host]")
 	fs.Var(&f.tmpfsFlags, "tmpfs", "Mount a tmpfs: /path[:size=64m,ro]")
 }
 
@@ -272,7 +272,7 @@ func (f *sandboxFlagValues) registerIdentityAndEnvFlags(fs *flag.FlagSet, defs f
 		fs.StringVar(&f.entrypoint, "entrypoint", "", "Replace the image entrypoint; an empty value clears it")
 	}
 	registerAlias([]string{"u", "user"}, func(n string) {
-		fs.StringVar(&f.user, n, "", "Run as user[:group], by name or number")
+		fs.StringVar(&f.user, n, "", `Run as user[:group], by name or number; "host" runs as the host user and groups (a guest user named host stays reachable by number)`)
 	})
 	registerAlias([]string{"h", "hostname"}, func(n string) {
 		fs.StringVar(&f.hostname, n, "", "Guest hostname")
@@ -514,6 +514,13 @@ func (f *sandboxFlagValues) buildBaseConfig(fs *flag.FlagSet, stdin io.Reader, s
 		return gvx.Config{}, false, fmt.Errorf("--rootfs-volume must not be empty")
 	}
 
+	// The exact value "host" runs the guest as the host user. Any other value,
+	// "host:host" included, is a guest user specification.
+	guestUser, hostIdentity := strings.TrimSpace(f.user), false
+	if guestUser == "host" {
+		guestUser, hostIdentity = "", true
+	}
+
 	warningsOut := stderr
 	stderrOut := stderr
 	if f.autoPublish && stderr != nil {
@@ -555,7 +562,8 @@ func (f *sandboxFlagValues) buildBaseConfig(fs *flag.FlagSet, stdin io.Reader, s
 		HostCACerts:            f.hostCACerts,
 		WorkDir:                strings.TrimSpace(f.workDir),
 		Envv:                   envv,
-		User:                   strings.TrimSpace(f.user),
+		User:                   guestUser,
+		HostIdentity:           hostIdentity,
 		Hostname:               strings.TrimSpace(f.hostname),
 		Name:                   strings.TrimSpace(f.name),
 		Resources:              resources,

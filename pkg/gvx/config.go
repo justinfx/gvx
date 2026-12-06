@@ -428,6 +428,12 @@ type Config struct {
 	// defaults to SymlinkVirtual. SymlinkHost is Linux only.
 	WorkspaceSymlinkMode SymlinkMode
 
+	// WorkspaceMetadata selects where hostfs keeps modes, owners and symbolic
+	// links of WorkspacePath. Empty defaults to MetadataVirtual. MetadataHost
+	// is Linux only and excludes WorkspaceMetaDir and a WorkspaceSymlinkMode
+	// other than empty or SymlinkHost.
+	WorkspaceMetadata MetadataMode
+
 	// Mounts lists extra guest mounts: bind mounts of host directories, named
 	// volumes, and tmpfs mounts. WorkspacePath and WorkspaceReadOnly stay the
 	// shorthand for the bind mount at /workspace, so no entry of Mounts may use
@@ -475,6 +481,12 @@ type Config struct {
 	// "uid:gid". The sandbox resolves names in the /etc/passwd and /etc/group
 	// of the guest. The empty string means the image User, and then root.
 	User string
+
+	// HostIdentity runs the guest as the effective user, effective group and
+	// supplementary groups of the host process. It excludes User, and takes
+	// the place of the image User. Use it with mounts that set metadata=host,
+	// so that the checks of the Sentry and of the host kernel agree. Linux only.
+	HostIdentity bool
 
 	// Hostname is the hostname of the guest. The default is "gvx".
 	Hostname string
@@ -877,6 +889,14 @@ func (c *Config) normalizeWithMode(hasManifestLayers bool) error {
 			}
 		}
 		c.DynamicPortAddrs = normalized
+	}
+	if c.HostIdentity {
+		if c.User != "" {
+			return fmt.Errorf("%w: HostIdentity excludes User", ErrInvalidConfig)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("%w: HostIdentity is supported on Linux hosts only", ErrInvalidConfig)
+		}
 	}
 	if err := c.validateMounts(); err != nil {
 		return err

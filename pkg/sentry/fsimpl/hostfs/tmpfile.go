@@ -110,10 +110,13 @@ func (w *Workspace) createTmp(parentRel string, perm, uid, gid uint32, linkable 
 	if !linkable && w.handles == nil {
 		f, err := w.host.openAnonAt(pin.h)
 		if err == nil {
-			info, err := w.host.fstat(f)
+			info, err := w.tmpInfoLocked(f, perm)
 			if err != nil {
 				_ = f.Close()
 				return nil, entry{}, "", err
+			}
+			if w.hostMeta {
+				attr = w.hostAttr("", info)
 			}
 			return w.wrapLocked("", f, os.O_RDWR), entry{attr: attr, info: info}, "", nil
 		}
@@ -140,13 +143,16 @@ func (w *Workspace) createTmp(parentRel string, perm, uid, gid uint32, linkable 
 		}
 		leaf = ""
 	}
-	info, err := w.host.fstat(f)
+	info, err := w.tmpInfoLocked(f, perm)
 	if err != nil {
 		_ = f.Close()
 		if leaf != "" {
 			_ = w.host.unlink(hostPath)
 		}
 		return nil, entry{}, "", err
+	}
+	if w.hostMeta {
+		attr = w.hostAttr("", info)
 	}
 	registered := ""
 	if leaf != "" {
@@ -192,8 +198,10 @@ func (w *Workspace) linkTmp(t *tmpFile, rel string, attr POSIXAttr) error {
 	if err := w.checkParentDirLocked(rel); err != nil {
 		return err
 	}
-	if err := w.checkMetaRoom(recKey{}); err != nil {
-		return err
+	if !w.hostMeta {
+		if err := w.checkMetaRoom(recKey{}); err != nil {
+			return err
+		}
 	}
 	oldRel, oldHost, err := w.tmpPaths(t)
 	if err != nil {
@@ -213,7 +221,9 @@ func (w *Workspace) linkTmp(t *tmpFile, rel string, attr POSIXAttr) error {
 		return err
 	}
 	w.handles.moveFile(oldRel, rel)
-	w.putRec(w.keyOf(rel, info), attr, rel)
+	if !w.hostMeta {
+		w.putRec(w.keyOf(rel, info), attr, rel)
+	}
 	parent, name := splitParent(rel)
 	w.setAlt(parent, name, leaf)
 	w.addDirNameLocked(parent, name, leaf)

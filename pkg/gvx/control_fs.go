@@ -576,16 +576,23 @@ func (s *Sandbox) handleFSImport(ctx context.Context, stream *control.Stream, ra
 			FollowFinalSymlink: false,
 		}
 		applyOwnerAndTime := func(isSymlink bool) {
-			var stat linux.Statx
+			// The owner goes first and alone. A host metadata mount refuses
+			// an owner change with EPERM, and the mode and time must still
+			// apply then.
+			var owner linux.Statx
 			if overrideUID != nil {
-				stat.Mask |= linux.STATX_UID | linux.STATX_GID
-				stat.UID = *overrideUID
-				stat.GID = *overrideGID
+				owner.Mask |= linux.STATX_UID | linux.STATX_GID
+				owner.UID = *overrideUID
+				owner.GID = *overrideGID
 			} else if req.Archive {
-				stat.Mask |= linux.STATX_UID | linux.STATX_GID
-				stat.UID = uint32(max(hdr.Uid, 0))
-				stat.GID = uint32(max(hdr.Gid, 0))
+				owner.Mask |= linux.STATX_UID | linux.STATX_GID
+				owner.UID = uint32(max(hdr.Uid, 0))
+				owner.GID = uint32(max(hdr.Gid, 0))
 			}
+			if owner.Mask != 0 {
+				_ = vfsObj.SetStatAt(sctxWithRoot, rootCreds, &pop, &vfs.SetStatOptions{Stat: owner})
+			}
+			var stat linux.Statx
 			if !isSymlink && !hdr.ModTime.IsZero() {
 				stat.Mask |= linux.STATX_MTIME
 				stat.Mtime = linux.NsecToStatxTimestamp(hdr.ModTime.UnixNano())

@@ -281,6 +281,51 @@ func (c *countingHost) mkdirAt(dir hostDirHandle, name string) error {
 	return c.hostBackend.mkdirAt(dir, name)
 }
 
+func (c *countingHost) fchmodFile(f *os.File, mode uint32) error {
+	c.count("fchmodFile")
+	return c.hostBackend.fchmodFile(f, mode)
+}
+
+func (c *countingHost) chmodChildAt(dir hostDirHandle, name string, isDir bool, mode uint32) error {
+	c.count("chmodChildAt")
+	return c.hostBackend.chmodChildAt(dir, name, isDir, mode)
+}
+
+func (c *countingHost) chownChildAt(dir hostDirHandle, name string, uid, gid int) error {
+	c.count("chownChildAt")
+	return c.hostBackend.chownChildAt(dir, name, uid, gid)
+}
+
+func (c *countingHost) chownDirFD(dir hostDirHandle, uid, gid int) error {
+	c.count("chownDirFD")
+	return c.hostBackend.chownDirFD(dir, uid, gid)
+}
+
+func (c *countingHost) fchownFile(f *os.File, uid, gid int) error {
+	c.count("fchownFile")
+	return c.hostBackend.fchownFile(f, uid, gid)
+}
+
+func (c *countingHost) utimensAt(dir hostDirHandle, name string, at, mt hostTime) error {
+	c.count("utimensAt")
+	return c.hostBackend.utimensAt(dir, name, at, mt)
+}
+
+func (c *countingHost) chmodDirFD(dir hostDirHandle, mode uint32) error {
+	c.count("chmodDirFD")
+	return c.hostBackend.chmodDirFD(dir, mode)
+}
+
+func (c *countingHost) mkdirPermAt(dir hostDirHandle, name string, perm uint32) error {
+	c.count("mkdirPermAt")
+	return c.hostBackend.mkdirPermAt(dir, name, perm)
+}
+
+func (c *countingHost) hasDefaultACL(dir hostDirHandle) bool {
+	c.count("hasDefaultACL")
+	return c.hostBackend.hasDefaultACL(dir)
+}
+
 func (c *countingHost) unlinkAt(dir hostDirHandle, name string) error {
 	c.count("unlinkAt")
 	return c.hostBackend.unlinkAt(dir, name)

@@ -151,6 +151,8 @@ func (h *hostInfo) StateFields() []string {
 		"blocks",
 		"nlink",
 		"perm",
+		"uid",
+		"gid",
 		"atime",
 		"mtime",
 		"ctime",
@@ -171,10 +173,12 @@ func (h *hostInfo) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveInt64(5, &h.blocks)
 	stateSinkObject.SaveUint32(6, &h.nlink)
 	stateSinkObject.SaveUint32(7, &h.perm)
-	stateSinkObject.Save(8, &h.atime)
-	stateSinkObject.Save(9, &h.mtime)
-	stateSinkObject.Save(10, &h.ctime)
-	stateSinkObject.Save(11, &h.btime)
+	stateSinkObject.SaveUint32(8, &h.uid)
+	stateSinkObject.SaveUint32(9, &h.gid)
+	stateSinkObject.Save(10, &h.atime)
+	stateSinkObject.Save(11, &h.mtime)
+	stateSinkObject.Save(12, &h.ctime)
+	stateSinkObject.Save(13, &h.btime)
 }
 
 func (h *hostInfo) afterLoad(context.Context) {}
@@ -189,10 +193,12 @@ func (h *hostInfo) StateLoad(ctx context.Context, stateSourceObject state.Source
 	stateSourceObject.LoadInt64(5, &h.blocks)
 	stateSourceObject.LoadUint32(6, &h.nlink)
 	stateSourceObject.LoadUint32(7, &h.perm)
-	stateSourceObject.Load(8, &h.atime)
-	stateSourceObject.Load(9, &h.mtime)
-	stateSourceObject.Load(10, &h.ctime)
-	stateSourceObject.Load(11, &h.btime)
+	stateSourceObject.LoadUint32(8, &h.uid)
+	stateSourceObject.LoadUint32(9, &h.gid)
+	stateSourceObject.Load(10, &h.atime)
+	stateSourceObject.Load(11, &h.mtime)
+	stateSourceObject.Load(12, &h.ctime)
+	stateSourceObject.Load(13, &h.btime)
 }
 
 func (p *POSIXAttr) StateTypeName() string {
@@ -515,6 +521,7 @@ func (fs *filesystem) StateFields() []string {
 		"devMinor",
 		"uniqueID",
 		"singleFile",
+		"hostMeta",
 		"root",
 		"inodes",
 		"liveInodes",
@@ -534,12 +541,13 @@ func (fs *filesystem) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.SaveUint32(2, &fs.devMinor)
 	stateSinkObject.Save(3, &fs.uniqueID)
 	stateSinkObject.SaveBool(4, &fs.singleFile)
-	stateSinkObject.Save(5, &fs.root)
-	stateSinkObject.Save(6, &fs.inodes)
-	stateSinkObject.Save(7, &fs.liveInodes)
-	stateSinkObject.SaveInt(8, &fs.dentryCount)
-	stateSinkObject.SaveInt(9, &fs.pruneAt)
-	stateSinkObject.Save(10, &fs.openFDs)
+	stateSinkObject.SaveBool(5, &fs.hostMeta)
+	stateSinkObject.Save(6, &fs.root)
+	stateSinkObject.Save(7, &fs.inodes)
+	stateSinkObject.Save(8, &fs.liveInodes)
+	stateSinkObject.SaveInt(9, &fs.dentryCount)
+	stateSinkObject.SaveInt(10, &fs.pruneAt)
+	stateSinkObject.Save(11, &fs.openFDs)
 }
 
 func (fs *filesystem) afterLoad(context.Context) {}
@@ -551,12 +559,13 @@ func (fs *filesystem) StateLoad(ctx context.Context, stateSourceObject state.Sou
 	stateSourceObject.LoadUint32(2, &fs.devMinor)
 	stateSourceObject.Load(3, &fs.uniqueID)
 	stateSourceObject.LoadBool(4, &fs.singleFile)
-	stateSourceObject.Load(5, &fs.root)
-	stateSourceObject.Load(6, &fs.inodes)
-	stateSourceObject.Load(7, &fs.liveInodes)
-	stateSourceObject.LoadInt(8, &fs.dentryCount)
-	stateSourceObject.LoadInt(9, &fs.pruneAt)
-	stateSourceObject.Load(10, &fs.openFDs)
+	stateSourceObject.LoadBool(5, &fs.hostMeta)
+	stateSourceObject.Load(6, &fs.root)
+	stateSourceObject.Load(7, &fs.inodes)
+	stateSourceObject.Load(8, &fs.liveInodes)
+	stateSourceObject.LoadInt(9, &fs.dentryCount)
+	stateSourceObject.LoadInt(10, &fs.pruneAt)
+	stateSourceObject.Load(11, &fs.openFDs)
 }
 
 func (i *inode) StateTypeName() string {

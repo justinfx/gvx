@@ -132,6 +132,11 @@ func (w *Workspace) mknodLocked(rel string, mode, uid, gid uint32, rdev uint64) 
 	if rel == "." {
 		return iofs.ErrExist
 	}
+	if w.hostMeta && !isHostMetaPlaceholder(mode) {
+		// The host user cannot create a device node, and an overlay never
+		// uses a host metadata workspace as an upper layer.
+		return errNotPermitted
+	}
 	if err := w.checkMetaRoom(recKey{}); err != nil {
 		return err
 	}
@@ -139,14 +144,27 @@ func (w *Workspace) mknodLocked(rel string, mode, uid, gid uint32, rdev uint64) 
 	if err != nil {
 		return err
 	}
-	f, err := w.host.open(hostRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	createPerm, want := os.FileMode(0o600), uint32(0)
+	if w.hostMeta {
+		want = hostCreateMode(mode, false)
+		createPerm = os.FileMode(want & 0o777)
+	}
+	f, err := w.host.open(hostRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, createPerm)
 	if err != nil {
 		return err
 	}
 	info, statErr := w.host.fstat(f)
+	if statErr == nil && w.hostMeta {
+		info, statErr = w.fixPlaceholderMode(f, rel, info, want)
+	}
 	if err := errors.Join(statErr, f.Close()); err != nil {
 		_ = w.host.unlink(hostRel)
 		return err
+	}
+	if w.hostMeta {
+		// Only the file type matters. Mode, owner and group come from the host.
+		mode = mode&linux.S_IFMT | want
+		uid, gid, rdev = 0, 0, 0
 	}
 	w.putRec(w.keyOf(rel, info), POSIXAttr{Mode: mode&linux.S_IFMT | mode&0o7777, UID: uid, GID: gid, Rdev: rdev}, rel)
 	parent, name := splitParent(rel)

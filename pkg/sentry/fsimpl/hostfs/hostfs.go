@@ -290,6 +290,9 @@ type Workspace struct {
 	// symlinkMode selects whether eligible guest symlinks materialize on the
 	// host filesystem. Never changes after initWorkspace returns.
 	symlinkMode SymlinkMode
+	// hostMeta reports host metadata mode: modes, owners and symbolic links
+	// live on the host. Never changes after initWorkspace returns.
+	hostMeta bool
 }
 
 type workspaceOptions struct {
@@ -334,6 +337,8 @@ type workspaceOptions struct {
 	metaDirResolved bool
 	// symlinkMode configures how guest-created symbolic links are stored.
 	symlinkMode SymlinkMode
+	// metadata selects where POSIX metadata lives.
+	metadata MetadataMode
 }
 
 // OpenOptions configures OpenWorkspaceWithOptions.
@@ -357,6 +362,13 @@ type OpenOptions struct {
 	// symbolic link with its host target; Linux only. Unsupported for
 	// single-file mounts.
 	SymlinkMode SymlinkMode
+
+	// Metadata selects where file metadata lives. Empty defaults to
+	// MetadataVirtual. MetadataHost passes modes, group changes, symbolic
+	// links and timestamps to the host and reports the real host owner, group
+	// and mode; it needs a Linux host, no MetaDir, a SymlinkMode that is empty
+	// or SymlinkHost, and a directory workspace.
+	Metadata MetadataMode
 
 	// RestoreMode preserves unlinked ephemeral backing files during startup so
 	// CompleteRestore can reattach open unlinked inodes.
@@ -400,6 +412,7 @@ func OpenWorkspaceWithOptions(hostPath string, opts OpenOptions) (*Workspace, er
 		restoreMode: opts.RestoreMode,
 		metaDir:     opts.MetaDir,
 		symlinkMode: opts.SymlinkMode,
+		metadata:    opts.Metadata,
 	})
 }
 
@@ -528,6 +541,9 @@ func openWorkspace(hostPath string, readOnly bool, opts workspaceOptions) (*Work
 	if opts.symlinkMode == SymlinkHost && runtime.GOOS != "linux" {
 		return nil, fmt.Errorf("hostfs: SymlinkMode %q is supported on Linux hosts only", SymlinkHost)
 	}
+	if err := validateMetadataOptions(opts, false); err != nil {
+		return nil, err
+	}
 	absPath, err := filepath.Abs(hostPath)
 	if err != nil {
 		return nil, fmt.Errorf("hostfs: resolve workspace path %q: %w", hostPath, err)
@@ -541,6 +557,9 @@ func openWorkspace(hostPath string, readOnly bool, opts workspaceOptions) (*Work
 		}
 		if opts.symlinkMode != "" {
 			return nil, fmt.Errorf("hostfs: SymlinkMode is unsupported for single-file mount %q", hostPath)
+		}
+		if err := validateMetadataOptions(opts, true); err != nil {
+			return nil, err
 		}
 		if pinDir, single, err = splitSingleFile(absPath); err != nil {
 			return nil, err
@@ -631,6 +650,9 @@ func initWorkspace(absPath string, root *os.Root, backend *hostRoot, single stri
 	if single != "" && opts.symlinkMode != "" {
 		return nil, fmt.Errorf("hostfs: SymlinkMode is unsupported for single-file mount %q", absPath)
 	}
+	if err := validateMetadataOptions(opts, single != ""); err != nil {
+		return nil, err
+	}
 	w := &Workspace{
 		rootPath:         absPath,
 		root:             root,
@@ -660,6 +682,7 @@ func initWorkspace(absPath string, root *os.Root, backend *hostRoot, single stri
 		dirTimes:         make(map[recKey]int64),
 		single:           single,
 		symlinkMode:      symlinkMode,
+		hostMeta:         opts.metadata == MetadataHost,
 		orphans:          orphanCollector{dirsPerStep: opts.orphanDirsPerStep},
 	}
 	if opts.metaDir != "" {
@@ -727,6 +750,15 @@ func initWorkspace(absPath string, root *os.Root, backend *hostRoot, single stri
 		// Every host change reaches the guest through the poll backend, which
 		// reads the one file by name.
 		w.watch.factory = func(hw *hostWatcher) (watchBackend, error) { return newPollBackend(hw), nil }
+		committed = true
+		return w, nil
+	}
+	if w.hostMeta {
+		// Metadata lives on the host. No .gvx_meta, no lock file, no journal,
+		// no flush loop, no orphan collector.
+		if !readOnly && !opts.restoreMode {
+			w.sweepEphemeral()
+		}
 		committed = true
 		return w, nil
 	}

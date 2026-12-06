@@ -125,7 +125,7 @@ These flags match standard Docker CLI options where `rungvx`'s single-process mo
 | `-e`, `--env KEY=VALUE` | Set a guest environment variable; `KEY` alone inherits the host variable if set. |
 | `--env-file FILE` | Load `KEY=VALUE` and `KEY` entries, ignoring blank lines and `#` comments. |
 | `--entrypoint PROGRAM` | Override image `Entrypoint` (empty string clears it) and discard image `Cmd`. |
-| `-u`, `--user USER[:GROUP]` | Execute as a guest user by name or numeric UID/GID. |
+| `-u`, `--user USER[:GROUP]` | Execute as a guest user by name or numeric UID/GID. `host` runs as the host user and groups. |
 | `-h`, `--hostname NAME` | Set guest hostname (default: `gvx`). |
 | `-w`, `--workdir DIR` | Set guest working directory (also accepted on `restore`). |
 | `--name NAME` | Set kernel container ID and derive the default socket path under `--control`. |
@@ -137,7 +137,7 @@ These flags match standard Docker CLI options where `rungvx`'s single-process mo
 | `--auto-publish` | Publish guest TCP listeners and NAT `DNAT` ports on `127.0.0.1` (or `--auto-publish-addr`). Static `-p` keeps precedence. |
 | `--auto-publish-addr IP` | Override the host bind IP literal for `--auto-publish` (requires NAT mode). |
 | `-v`, `--volume SRC:DST[:ro\|rw]` | Mount a host directory, single regular file, or named volume. Creates missing host directories before lockdown. |
-| `--mount type=bind\|volume\|tmpfs\|overlay,...` | Docker mount syntax (`src`, `dst`, `readonly`, `symlinks`, `driver`, `size`, `ephemeral`, `upper`, `tmpfs-size`). A `src` with a path separator names a `.ext4` file. |
+| `--mount type=bind\|volume\|tmpfs\|overlay,...` | Docker mount syntax (`src`, `dst`, `readonly`, `symlinks`, `metadata`, `driver`, `size`, `ephemeral`, `upper`, `tmpfs-size`). A `src` with a path separator names a `.ext4` file. |
 | `--tmpfs PATH[:size=64m,ro]` | Mount an in-memory `tmpfs` directory. |
 | `--read-only` | Mount the guest root filesystem read-only (incompatible with `-rootfs-volume`). |
 | `-m`, `--memory SIZE` | Cap guest memory (`b`, `k`, `m`, `g`, `t`; minimum `6m`). |
@@ -269,7 +269,7 @@ Guest `argv` concatenates `Entrypoint` and `Cmd`, with CLI flags overriding imag
 
 ### 4.2 User and Permissions
 
-Guest identity resolves from `--user`, then image `User`, else `root`. Named accounts resolve against guest `/etc/passwd` and `/etc/group`; unlisted numeric UIDs receive GID `0` and home `/`. Passing `name` alone loads supplementary groups, whereas `name:group` sets none. Non-root users start without Linux capabilities, and `/` carries mode `0755`.
+Guest identity resolves from `--user` (the keyword `host` takes the effective user, group and supplementary groups of the host process; a guest user named `host` stays reachable by number), then image `User`, else `root`. Named accounts resolve against guest `/etc/passwd` and `/etc/group`; unlisted numeric UIDs receive GID `0` and home `/`. Passing `name` alone loads supplementary groups, whereas `name:group` sets none. Non-root users start without Linux capabilities, and `/` carries mode `0755`.
 
 ### 4.3 Hostname
 
