@@ -27,7 +27,7 @@ Updated 2026-12-07.
       - Upstream default-mode stat and scandir beat the host 3x; every `perms=host` run loses that and lands near host speed (inference: permission checks go back to the host).
       - KVM: cold go build 1.9x vs systrap 2.6x, but warm walk, stat and scandir slower than systrap (inference: each Sentry host syscall costs a VM exit). `--backend=auto` is not a clear win for metadata-heavy work.
       - `.gvx_meta` leftovers listed after every runtime come from the shared WD and the gvx-up run (inference; phase1b shows none from patched runs).
-    - phase6: patched overlay with `symlinks=host,perms=host` shows all 37 link-farm entries (upstream 15), absolute links read and follow; fixture checks all pass. Create and remove in the root-owned 2755 link-farm dir get EACCES, correct under host permissions. Upstream rejects `perms=` on an overlay. Host unchanged in every case. `read_owned` on the link farm picked a directory; STATF now takes regular files only.
+    - phase6: patched overlay with `symlinks=host,perms=host` shows all 37 link-farm entries (upstream 15), absolute links read and follow; fixture checks all pass. Create and remove in the root-owned 2755 link-farm dir get EACCES, correct under host permissions. Upstream rejects `perms=` on an overlay. Host unchanged in every case. Rerun at 8617c1bd (STATF regular files only): link-farm `read_owned` ok in every case (file `root:<group> 660`; guest names the group `UNKNOWN`). Open question: with `perms=host` on the lower, host permissions also gate writes that would land in the overlay upper (inference from the EACCES).
 
 - `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
 - `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
@@ -116,7 +116,7 @@ Updated 2026-12-07.
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
 3. Find where upstream's fast default-mode stat comes from and whether `perms=host` can get it (biggest remaining metadata win).
 4. Decide the default backend: keep `auto` (KVM) or prefer systrap; KVM wins builds, loses metadata walks.
-5. Rerun phase6 for the link-farm `read_owned` row after the STATF fix.
+5. Decide whether an overlay with a `perms=host` lower should let the guest write into the upper where the host would deny it.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
