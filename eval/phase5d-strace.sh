@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Phase 5d: host syscalls per guest file operation, under strace.
+#
+# Runs a python3 loop of N guest operations inside rungvx, traced with
+# `strace -f -c`, and again with N=0. The difference divided by N is the
+# number of host syscalls the gvx process makes per guest operation, by
+# syscall name. The host runtime gives the native baseline (python's own
+# syscalls). Run with the KVM backend: under systrap, strace also follows
+# the stub processes and the counts mix guest and Sentry syscalls.
+#
+# Modes:
+#   lstat   os.lstat on N existing files in a flat directory
+#   walk    os.walk + lstat of every entry under $WALK_ROOT (read only), once
+#   create  open(O_CREAT|O_WRONLY), close
+#   unlink  unlink the files left by create
+#
+# For walk, N is the number of entries visited (counted in the guest).
+# Writes only in a fresh directory under the tmp allocation, removed at exit.
+#
+# Usage:
+#   ./phase5d-strace.sh 2>&1 | tee results/phase5d-<tag>.txt
+#   N=2000 RUNTIMES="host gvx gvx-patched" MIN=0.05 ./phase5d-strace.sh
+
+set -u
+
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+need RUNGVX IMAGE SAFE_TMP NO_WRITE_PREFIX WALK_ROOT TOOL_MOUNT
+N=${N:-2000}
+MIN=${MIN:-0.05}
+RUNTIMES=${RUNTIMES:-host gvx gvx-patched}
+command -v strace >/dev/null || { echo "FATAL: strace not found"; exit 1; }
+
+SAFE_REAL=$(realpath -e "$SAFE_TMP") || { echo "FATAL: $SAFE_TMP missing"; exit 1; }
+case "$SAFE_REAL" in "$NO_WRITE_PREFIX"/*) echo "FATAL: SAFE_TMP resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
+WD="$SAFE_REAL/p5d-$(hostname -s)-$$"
+case "$(realpath -m "$WD")" in "$SAFE_REAL"/*) ;; *) echo "FATAL: unsafe WD"; exit 1 ;; esac
+mkdir "$WD" || exit 1
+trap 'rm -rf -- "$WD"' EXIT
+
+# The loop, run with python3 in every runtime. Args: mode dir n.
+# Prints the number of operations done.
+LOOP='import os, sys
+mode, d, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+done = 0
+if mode == "walk":
+    if n:
+        for root, dirs, files in os.walk(d):
+            for e in dirs + files:
+                os.lstat(os.path.join(root, e))
+                done += 1
+else:
+    fl = os.O_CREAT | os.O_WRONLY
+    for i in range(n):
+        p = os.path.join(d, "f%06d" % i)
+        if mode == "lstat":
+            os.lstat(p)
+        elif mode == "unlink":
+            os.unlink(p)
+        else:
+            os.close(os.open(p, fl, 0o644))
+        done += 1
+print("ops", done)'
+
+run_cmd() { # runtime -> command words on stdout, one per line
+  # Only $WD/<runtime> is mounted writable; $WALK_ROOT is reached read only
+  # through $TOOL_MOUNT.
+  local rt=$1 d="$WD/$1"
+  case $rt in
+    host) printf '%s\n' python3 ;;
+    gvx) printf '%s\n' "$RUNGVX" run -net=none -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$d:$d" "$IMAGE" python3 ;;
+    gvx-patched) printf '%s\n' "$RUNGVX" run -net=none --user=host \
+      --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host" \
+      --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" python3 ;;
+  esac
+}
+
+# trace runtime mode path n -> "syscall calls" lines, plus "_ops <count>"
+trace() {
+  local rt=$1 mode=$2 d=$3 n=$4 out cmd
+  out=$(mktemp "$WD/.strace.XXXXXX")
+  mapfile -t cmd < <(run_cmd "$rt")
+  local ops
+  ops=$(strace -f -c -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 |
+    awk '$1 == "ops" { print $2 }')
+  [ -n "$ops" ] || echo "WARN: $rt $mode n=$n: loop printed no op count" >&2
+  echo "_ops ${ops:-0}"
+  # strace -c rows: % time, seconds, usecs/call, calls, [errors], syscall
+  awk '$1 ~ /^[0-9.]+$/ && $NF != "total" && NF >= 5 { print $NF, $4 }' "$out"
+  rm -f -- "$out"
+}
+
+# report runtime mode base main -> per-op rows above MIN
+report() {
+  local rt=$1 mode=$2 base=$3 main=$4 ops
+  ops=$(awk '$1 == "_ops" { print $2 }' <<<"$main")
+  [ "${ops:-0}" -gt 0 ] || { echo "WARN: $rt $mode: no ops"; return; }
+  join -a1 -a2 -e0 -o 0,1.2,2.2 <(grep -v '^_ops' <<<"$main" | sort) <(grep -v '^_ops' <<<"$base" | sort) |
+    awk -v rt="$rt" -v m="$mode" -v n="$ops" -v min="$MIN" '
+      NF == 3 { d = ($2 - $3) / n; tot += d; if (d >= min || d <= -min) printf "R\t%s\t%s\t%s\t%.2f\n", rt, m, $1, d }
+      END { printf "T\t%s\t%s\tops=%d\t%.2f\n", rt, m, n, tot }'
+}
+
+case "$WALK_ROOT" in "$TOOL_MOUNT"/*) ;; *) echo "FATAL: WALK_ROOT must be under TOOL_MOUNT"; exit 1 ;; esac
+echo "WD=$WD N=$N MIN=$MIN RUNTIMES=$RUNTIMES WALK_ROOT=$WALK_ROOT"
+strace -V | head -1
+echo "Columns: R runtime mode syscall per_op (N run minus N=0 run, divided by ops; |per_op| >= MIN)"
+echo "         T runtime mode ops total_syscalls_per_op"
+
+for rt in $RUNTIMES; do
+  d="$WD/$rt"; mkdir "$d"
+  base=$(trace "$rt" create "$d" 0)
+  main=$(trace "$rt" create "$d" "$N")
+  report "$rt" create "$base" "$main"
+  main=$(trace "$rt" lstat "$d" "$N")
+  report "$rt" lstat "$base" "$main"
+  main=$(trace "$rt" unlink "$d" "$N")
+  report "$rt" unlink "$base" "$main"
+  base=$(trace "$rt" walk "$WALK_ROOT" 0)
+  main=$(trace "$rt" walk "$WALK_ROOT" 1)
+  report "$rt" walk "$base" "$main"
+done
