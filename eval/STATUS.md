@@ -69,11 +69,12 @@ Updated 2026-12-06.
 
   File ops are flat or worse with a cap (lstat 1.3 to 2.0x slower); only exec gets faster (1.9x at 1). No single default wins, so no code change. The scheduler cost is not the lever for file ops (inference).
 
+- Host call budgets (measured, unit test counts, macOS and Linux): `hostfs-create-lookup` sets `syscallBudget` and `firstTouchBudget` to the measured counts. It saves 1 call on steady create, hard link and symlink, and 1 on cold rename, chmod, utimens and hard link. The upstream tag already ran 1 to 2 under several of its own budgets.
+
 ## Next tasks, in order
 
-1. Tighten `syscallBudget` in `hostcalls_test.go` to lock in the hostfs gains.
-2. Full phase5 run (REPS=3, NFILES=10000) for final numbers.
-3. Squash test-fix commits on feature branches before upstream PRs.
+1. Full phase5 run (REPS=3, NFILES=10000) for final numbers.
+2. Squash test-fix commits on feature branches before upstream PRs.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
