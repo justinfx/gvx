@@ -1,0 +1,128 @@
+# Evaluation status
+
+Updated 2026-12-06.
+
+## Where things stand
+
+- `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
+- `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
+- `hostfs-absolute-symlinks` (0eab901): `--mount ...,symlinks=host`. Unit tests pass on macOS and the test host. Spec section 8.1 e2e test not written yet.
+- `eval/phase5c-mountstats.sh` (measured at ec7bcdac, KVM, N=1000, 3 reps, identical each rep): NFS RPCs per file.
+  - host `O_CREAT`: LOOKUP 1 + CREATE 1. host `O_CREAT|O_EXCL`: CREATE 1 + SETATTR 1. host unlink: REMOVE 1.
+  - gvx create (either flag set): LOOKUP 1 + CREATE 1 + SETATTR 1 + GETATTR 1.02 = 4, not the 3 the spec modelled.
+  - gvx unlink: REMOVE 1 + GETATTR 0.07-0.21 + LOOKUP 0-0.32.
+  - Implication (inference): create-first (A+B) removes the LOOKUP, leaving 3 vs the host's 2. The extra GETATTR is likely the post-create `fstat` after SETATTR invalidated cached attributes; spec follow-up D moves up.
+- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`. Measured at 1a8d26f (KVM): gvx-symhost lists 37 entries / 22 links like the host, `/proj/.../tmp` resolves, env bootstrap `rc=0` (723 ms vs host 541 ms). Unpatched gvx unchanged (0 links, EACCES). Rerun at 6795720 with one host-picked link: readlink, follow_link and follow_stat match the host (owner shows 0:0, host 96:1032, as for all unrecorded files). Every phase2 row now matches the host except `mounts_nfs` (guest has no host mount table) and owner.
+- `hostfs-passthrough-writes` (0404797, 9 commits, stacked on `hostfs-absolute-symlinks`): `--mount ...,metadata=host` and `--user=host`. Implemented by a subagent from the spec; reviewed, cross-builds, macOS tests pass. Linux unit tests pass on the test host after test fixes (b116843, f5d9293).
+  - phase1b at 63ba52a (KVM, measured): no `.gvx_meta` in host mode (2 in default mode). New dir `2775 user:<group>` via setgid parent (default: `2700`). `install -m 4755` gives host `755` (suid stripped; default: host `600`). chmod 600 reaches the host. chgrp to own group works; to a non-member gid and chown 0 give EPERM; chown to self ok. git status: "dubious ownership" as guest root, ok with `--user=host`. RO probe: `--user=host` reads the group-only file (0:<group> 660), `--user=1234` is denied and prints the warning.
+  - Guest-created absolute or escaping links exist on the host but the guest cannot read them without `symlinks=host` (E9, and `python3 -m venv` fails on `bin/python3`). Rerun at 4984a54 with `metadata=host,symlinks=host`: E9 links readable, `python3 -m venv` works. Created modes `664`/`2775` with host umask 022 and 002 (umask fixup works). All E rows as expected; only E10 (teammate-owned file) untested.
+- `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
+- `kvm-auto` (f4307aa, stacked on `kvm-backend`): `--backend=auto` picks KVM on bare-metal Linux with a usable `/dev/kvm`, else systrap. Cross-builds, macOS tests pass; Linux unit tests pass on the test host (fb88d47a, `/dev/kvm` read+write ok). Measured at aadfe1f7: `rungvx run` without `--backend` prints `platform=kvm`.
+- phase5 at 63ba52a (KVM, NFSv3, medians of 3, ms), `gvx-patched` = `--user=host` + `symlinks=host,metadata=host` on both mounts:
+
+  | test | host | gvx | gvx-patched |
+  | :-- | --: | --: | --: |
+  | meta_create (10k) | 18523 | 27998 | 28579 |
+  | meta_stat | 4303 | 2222 | 5085 |
+  | meta_scandir | 302 | 258 | 478 |
+  | meta_unlink | 15102 | 19069 | 20432 |
+  | seq_write 512 MB | 4793 | 4806 | 4811 |
+  | seq_read | 4550 | 4650 | 4534 |
+  | walk_lstat (warm) | 145 | 820 | 862 |
+  | go_build_cold | 2416 | 4963 | 4727 |
+
+  - Measured: patched mode costs nothing on create, unlink, sequential I/O or the Go build (within noise of default gvx). stat is 2.3x slower than default gvx and 1.2x the host; scandir 1.9x default gvx.
+  - Inference: default gvx answers stat from `.gvx_meta`; `metadata=host` stats the host per call, so it pays NFS attribute revalidation like the host does.
+  - The `.gvx_meta` leftover under `gvx-patched` is inherited from the `gvx` run in the same work dir (one WD per script run), not created by the patched run (inference; phase1b measured none).
+- Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
+
+- phase5d at f371399 (KVM, N=2000, host syscalls per guest op, measured): host lstat 1.0, gvx 11.0, gvx-patched 7.3; create 2.0 / 28.7 / 25.5; unlink 1.0 / 16.6 / 13.2; walk per entry 1.7 / 6.1 / 6.0.
+  - Per guest syscall that reaches the host, the KVM exit costs about 3 host calls (`ioctl` 1, `rt_sigprocmask` 1, `rt_sigreturn` 1) plus `futex` about 1. Walk host-fs calls (`statx` 1.23, `getdents64` 0.21, `openat2` 0.20) match the host's; the walk gap is the exit cost, not hostfs (inference from counts).
+  - Redundant `statx`: lstat 2.9 (patched 1.95), create 3.0, unlink 3.9 (patched 2.95), against the host's 1 or 0. Default mode adds `pread64` 2 per op (`.gvx_meta`). create adds `fcntl` 3 and `fstat` 1.
+  - `nanosleep` 0.5 to 8.4 per op: Go scheduler spinning (inference).
+  - Earlier phase3/5: warm walk is 2.65x the host on systrap vs 5.97x on KVM, so `auto` choosing KVM may hurt file-heavy jobs.
+
+- phase5 at f13c94b (patched, medians of 3, ms; host / kvm / systrap, measured): create 18539 / 28386 / 28447; stat 4512 / 4929 / 4684; scandir 298 / 505 / 305; unlink 14574 / 19887 / 19823; seq I/O equal; walk_lstat 145 / 846 / 503; go_build_cold 2464 / 5002 / 8122.
+  - create and unlink do not depend on the backend: the cost is hostfs and NFS round trips, so the `statx` and create-lookup work targets them directly (inference).
+  - systrap wins only on read-only metadata (walk 3.5x vs 5.8x, scandir 1.0x vs 1.7x); KVM wins builds by 3.1 s (2.0x vs 3.3x). Keep `auto` on KVM.
+
+- hostfs-create-lookup at 7ea89ae9 (measured):
+  - Backend calls per op (profile test): create 5.02 to 2.06 (`openChildAt` 1, `fstat` 1); unlink 4.00 to 2.02 (`lstatAt` 1, `unlinkAt` 1).
+  - phase5d host calls per op, patched mode: create 25.5 to 18.5, unlink 13.2 to 11.9, lstat 7.3 (unchanged). Default mode: create 28.7 to 20.2, unlink 16.6 to 15.8.
+  - phase5 quick (N=2000, 1 rep, KVM, ms; host / patched): create 3648 / 4424 (1.21x, was 1.53x); unlink 2939 / 3427 (1.17x, was 1.36x); stat 233 / 440; scandir 68 / 42; walk 5876 / 851 (cold host prime); go_build_cold 2435 / 4991.
+  - Left: create `fstat` 1 and `statx` 1 per op; lstat and unlink still do about 2 `statx` where the host does 1 (patched mode); the KVM exit cost.
+
+- Second `statx` on lstat/unlink (measured, phase5d DETAIL with stacks): not per op. Workspace open runs `sweepEphemeral` and `sweepStaleMetaTempsLocked`, each a typed listing of the mount root. NFSv3 READDIR leaves most entry types unknown (1899 of 2000), and `parseDirents` stats each unknown entry, so every sandbox start cost one NFS stat per entry of the mount root. Branch `hostfs-sweep-names` lists names only and stats just temp/ephemeral names. Guest `readdir` still uses the typed listing (next).
+- `hostfs-sweep-names` at 4becf31a (measured, phase5d N=2000, patched): `statx` per op lstat 1.95 to 1.00, unlink 1.95 to 1.00, create 1.00, walk 1.23. Totals moved the other way (create 27.2, lstat 8.0, unlink 13.1), outside `statx`; likely scheduler spin noise (inference, not confirmed).
+
+- Guest `readdir` (measured, phase5d list, N=2000, patched): 0.95 `statx` per entry, 5.1 host syscalls per entry in all (host: 0.01). The stat is needed: listing hides `hostKindOther` entries and invalid symlinks, and marks placeholders, so each entry needs its type (source, `classifyDirEntryLocked`). With warm NFS attributes these stats are local; phase5 scandir of 2000 entries was 42 ms vs 68 ms on the host. Not worth changing now (inference).
+
+- GOMAXPROCS (measured, phase5e at a19145c0, N=2000, REPS=3, ms medians, default = 32):
+
+  | procs | create | lstat | listdir | unlink | exec200 |
+  |---|---|---|---|---|---|
+  | default | 8890 | 1311 | 53 | 4665 | 372 |
+  | 1 | 8487 | 2231 | 91 | 5008 | 191 |
+  | 2 | 9006 | 1658 | 51 | 5060 | 248 |
+  | 4 | 9325 | 2656 | 56 | 5055 | 323 |
+  | 8 | 8875 | 2294 | 66 | 4924 | 388 |
+
+  File ops are flat or worse with a cap (lstat 1.3 to 2.0x slower); only exec gets faster (1.9x at 1). No single default wins, so no code change. The scheduler cost is not the lever for file ops (inference).
+
+- Host call budgets (measured, unit test counts, macOS and Linux): `hostfs-create-lookup` sets `syscallBudget` and `firstTouchBudget` to the measured counts. It saves 1 call on steady create, hard link and symlink, and 1 on cold rename, chmod, utimens and hard link. The upstream tag already ran 1 to 2 under several of its own budgets.
+
+- Full phase5 at ca01f419 (measured, KVM, REPS=3, 10k files; NFS about 2x slower than earlier runs: host create 35.0 s vs 18.5 s). Ratios to the host, docker / gvx / gvx-patched: create 0.93 / 1.26 / 1.45; stat 1.06 / 1.02 / 1.12; scandir+lstat 0.92 / 4.0 / 13.5; unlink 0.95 / 1.40 / 1.41; seq write and read equal (patched read 97 vs 107 MB/s); warm walk 5.3 / 5.7 / 6.1; cold go build 1.13 / 1.94 / 1.92. Docker's warm walk is now as slow as gvx, so the walk cost is not gvx-specific.
+- Patched scandir+lstat is not a regression (measured, alternating 1811e076 and ca01f419: 6.5 and 1.9 s vs 4.3 and 5.8 s). It tracks NFS latency: 1.9 to 7.1 s for 10k entries against 0.26 to 0.53 s on the host, about +0.2 to 0.6 ms per entry. Impact: `ls -l` of a 10k directory takes seconds. Likely one attribute RPC per entry where the host gets attributes in bulk from the listing (inference). Candidate patch, not low-hanging.
+
+- NFS RPCs per file at bf9210e8 (measured, phase5c, N=1000, REPS=2). Host create: LOOKUP + CREATE; host create_excl: CREATE + SETATTR. gvx and gvx-patched create: CREATE + SETATTR + GETATTR, so create-lookup removed the LOOKUP and one GETATTR is left, from the fstat after the create (source, `finishCreateLocked`). Unlink: host REMOVE only; gvx REMOVE plus 0.3 to 0.5 GETATTR or LOOKUP. Scandir+lstat: host 0 RPCs per entry; gvx 0.17 to 0.19, patched 0.09 to 0.11 GETATTR, so the earlier one-RPC-per-entry inference was wrong and most of the 2 to 7 s is unexplained.
+- `hostfs-create-lookup` now reads the new file's metadata with statx AT_STATX_DONT_SYNC (Linux), which dropped the create GETATTR (measured, phase5c at d35ff046, REPS=2): gvx and gvx-patched create are CREATE + SETATTR, 2 RPCs, the same as the host's exclusive create.
+
+- `hostfs-unlink-cached` (stacked on `hostfs-passthrough-writes` + `hostfs-create-lookup`): in `metadata=host` mode a guest unlink looks the name up with statx AT_STATX_DONT_SYNC, measured (phase5c, N=1000, 2 reps): patched unlink is REMOVE only, 1 RPC as on the host; gvx still adds 0.05 to 0.24 GETATTR/LOOKUP. The virtual mode keeps the full lookup (it keys .gvx_meta on the link count). Widens the host file system seccomp rule for statx by one flag value.
+
+- Cold scandir found (measured, phase5h perf context-switch stacks, N=2000): the first listing after create makes one GETATTR round trip per entry from the statx in `parseDirents`. Host-wide NFSv3 counters (phase5d NFSSTAT): host lists with 20 READDIRPLUS and 134 GETATTR; gvx-patched with 1 READDIRPLUS + 19 READDIR and 3003 GETATTR. The 64 KiB getdents buffer read the whole directory in one call, so the NFS client saw no lookups between reads and dropped READDIRPLUS (mechanism: inference). phase5c mountstats missed these RPCs; trust /proc/net/rpc/nfs and perf stacks instead.
+- `hostfs-dirent-buffer`: 8 KiB getdents chunks on Linux, 64 KiB kept on macOS. Cold patched scandir 469 -> 187 to 228 us per entry, GETATTR 3003 -> about 1250, warm unchanged at about 40 (measured; buffer sweep 64/32/8/4/2 KiB: 469/277/187/182/274). Host: 36 cold, 6 warm.
+- `AT_STATX_DONT_SYNC` in `parseDirents` (17573451, retested at 35587b93) makes the cold listing worse (measured): READDIRPLUS drops to 2, GETATTR 3053, 508 us per entry. Cached stats do not count as entry lookups for the NFS client, so it stops using READDIRPLUS, and the guest's lstat then pays the GETATTR (inference). Reverted; do not retry.
+- Ruled out for the cold cost (measured): dirty writeback (sync), sandbox start (WARMUP), the tool mount (NO_TOOL), the startup sweep (SUBDIR). A host scandir pass clears it.
+- Eval tools: `GVX_PROFILE` in cmd/rungvx (eval only); phase5d switches TRACE_FIRST, STRACE_WALL, SYNC_BEFORE, WARMUP, NO_TOOL, HOST_PASS, SUBDIR, NFSSTAT; phase5g wchan sampler; phase5h perf stacks (needs perf_event_paranoid <= 1).
+
+## Next tasks, in order
+
+1. Parked: the rest of the cold scandir cost (about 5x warm, about 1250 GETATTR per 2000 new entries). Passing DT_UNKNOWN through to the guest is unlikely to help: gvx reads the host directory ahead of the guest's lstats, so the NFS client sees the same pattern (inference).
+2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
+3. `hostfs-overlay-lower`.
+
+## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
+
+| Test | Rootless Docker | gvx systrap | gvx KVM | Impact on a real job (gvx) |
+| --- | --- | --- | --- | --- |
+| Warm start `run true` (absolute) | 387 ms | 31 ms | 108 ms | Saves 0.3 s per run vs Docker. Matters for many short tasks. |
+| Start with default networking | 515 ms | 47 ms | 121 ms | Same as above. |
+| Idle memory per sandbox (PSS) | 13 MiB + 133 MiB daemons | 40 MiB | 44 MiB | Negligible on 128 GiB; no daemon. |
+| CPU-only loop | 1.0x | 1.02x | 1.01x | None. Renders and sims run at host speed. |
+| 2,000 fork/exec | 0.8x | 2.37x | 2.17x | About +0.9 ms per spawn (host 1.35 to 1.8 s for 2,000). 1,000 spawns: +1 s. Matters only when spawning is most of the job. |
+| 500k tiny syscalls | 1.0-1.2x | 1.91x | 0.34x | About +3 us per syscall on systrap; none on KVM. |
+| 3,000 runs of a small program | 0.9x | 2.11x | 1.70x | Same cause as fork/exec. |
+| Cold `go build` hello world | 1.16x | 3.35x | 2.02x | Host 2.5 s; +2.5 s on KVM, +5.6 s on systrap. Real builds scale with spawns and stats (inference): the biggest visible cost. |
+| Create 10k files (NFS) | 1.0x | 1.44x | 1.52x | Host 18.5 s (1.85 ms per file). Patched about 1.2x: +0.4 ms per file, +4 s per 10k. |
+| Delete 10k files (NFS) | 1.0x | 1.19x | 1.28x | Host 14.6 s. Patched about 1.17x: +2.5 s per 10k. |
+| stat 10k files (NFS) | 1.0x | 0.40x | 0.51x | Faster than the host. |
+| Directory walk, warm | 4.3-5.5x | 2.65x | 5.97x | 17k entries: host 145 ms, gvx 0.5 to 0.85 s. About +20 to 40 us per entry: a 1M-entry scan adds 20 to 40 s. |
+| Directory walk, cold | 1.1x | 1.22x | 1.37x | NFS dominates; small. |
+| Sequential NFS read/write | 1.0x | 1.0x | 1.0x | None. |
+| `--memory` enforced | yes | yes | yes | |
+| `--cpus` enforced | no (no cpu cgroup delegation) | yes | yes | |
+
+Impact column: absolute costs derived from the measured medians (inference for anything scaled beyond the test size). Overall: invisible for CPU-bound, streaming and short tool jobs; seconds for scripts with thousands of spawns or file creates; most visible in builds and large metadata scans.
+
+Functional (systrap, unpatched): container root reaches files through supplementary groups in both runtimes; non-root guests fail in both (Docker: no subuid range; gvx: unrecorded files show as root:root). gvx hides absolute host symlinks, creates host files 0600/dirs 0700, keeps chmod/chown/chgrp virtual. Automounts work in gvx; rootless Docker needs `rslave`. Host-side changes visible in gvx within one 200 ms poll; 2/83 polls showed a stat size vs content mismatch.
+
+Unexplained: warm directory walk is slow in Docker and gvx KVM; gvx stat faster than the host.
+
+## Pitfalls
+
+- `rungvx` without a terminal needs `</dev/null` stdin, or it stops on SIGTTIN.
+- Building needs `GOSUMDB=sum.golang.org` (the toolchain download is verified); `eval/build.sh` sets it.
+- Untracked files in the checkout make the build `+dirty`; keep outputs in `eval/results/` (ignored).
+- Run `eval/build.sh` after every pull before running phase scripts; the scripts refuse a missing `RUNGVX`.
+- With an explicit `--backend`, rungvx prints no `platform=` line; that line appears only for `auto`.
+- Macs can cross-compile (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`) and run platform-neutral tests; Linux-only tests and all phase scripts run on the test host.
