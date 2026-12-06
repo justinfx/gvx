@@ -327,7 +327,7 @@ func createIn(parent int, name, rel string, flags int, perm os.FileMode) (*os.Fi
 	if err != nil {
 		return nil, hostInfo{}, fmt.Errorf("hostfs: open %q: %w", rel, err)
 	}
-	info, err := fstatInfo(fd)
+	info, err := fstatCreatedInfo(fd)
 	if err != nil {
 		_ = unix.Close(fd)
 		return nil, hostInfo{}, fmt.Errorf("hostfs: fstat %q: %w", rel, err)
@@ -403,6 +403,19 @@ func (h *hostRoot) fstat(f *os.File) (hostInfo, error) {
 	if err := withFileFD(f, func(fd int) error {
 		var err error
 		info, err = fstatInfo(fd)
+		info = h.markVolumeFD(info, fd)
+		return err
+	}); err != nil {
+		return hostInfo{}, fmt.Errorf("hostfs: fstat: %w", err)
+	}
+	return info, nil
+}
+
+func (h *hostRoot) fstatCreated(f *os.File) (hostInfo, error) {
+	var info hostInfo
+	if err := withFileFD(f, func(fd int) error {
+		var err error
+		info, err = fstatCreatedInfo(fd)
 		info = h.markVolumeFD(info, fd)
 		return err
 	}); err != nil {

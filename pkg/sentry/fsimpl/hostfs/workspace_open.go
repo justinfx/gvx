@@ -220,7 +220,7 @@ func (w *Workspace) openNewFileLocked(pin *dirPin, leaf string, perm uint32) (*o
 	if err != nil {
 		return nil, hostInfo{}, 0, err
 	}
-	info, err := w.host.fstat(f)
+	info, err := w.host.fstatCreated(f)
 	if err != nil {
 		_ = f.Close()
 		_ = w.host.unlinkAt(pin.h, leaf)
