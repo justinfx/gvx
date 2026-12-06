@@ -1,8 +1,13 @@
 # Evaluation status
 
-Updated 2026-12-06.
+Updated 2026-12-07.
 
 ## Where things stand
+
+- 2026-12-07: moved to upstream v0.34.10002026113000. `eval` rebuilt from the tag; the v0.31 `eval` is `eval-v31`. Nothing below is remeasured on v0.34 yet.
+  - Upstream v0.34 vs ours at v0.31 (measured): upstream `perms=host` behaves like our `metadata=host` for writes, but rejects absolute and escaping guest symlinks (venv broken) and gives the guest only its primary group. Upstream create costs 4 NFS RPCs (ours 2), unlink adds 0.36 GETATTR. Upstream default-mode stat 566 ms vs host 4480 ms; phase5b shows no stale reads (append, mtime, chmod, replace all within 0.6 s), so it is not a stale cache.
+  - Dropped: `hostfs-passthrough-writes` (`metadata=host`) and `hostfs-overlay-lower`. Reworked: `gvx-user-host`, `hostfs-perm-host-symlinks`, `hostfs-overlay-lower-opts`. Ported: `kvm-backend`, `kvm-auto`, `hostfs-absolute-symlinks`, `hostfs-create-lookup` (merged with upstream's info-returning create), `hostfs-sweep-names`, `hostfs-unlink-cached` (keyed on `perms=host`), `hostfs-dirent-buffer`.
+  - Eval scripts use `perms=host` with `--user=host --umask host` for the patched runs.
 
 - `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
 - `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
@@ -89,7 +94,7 @@ Updated 2026-12-06.
 
 1. Parked: the rest of the cold scandir cost (about 5x warm, about 1250 GETATTR per 2000 new entries). Passing DT_UNKNOWN through to the guest is unlikely to help: gvx reads the host directory ahead of the guest's lstats, so the NFS client sees the same pattern (inference).
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
-3. `hostfs-overlay-lower`.
+3. Rerun on v0.34 `eval`: phase1b, phase5 (with `gvx-up`), phase5c, phase6. Find where upstream's fast default-mode stat comes from and whether `perms=host` can get it.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 

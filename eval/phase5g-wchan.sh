@@ -88,9 +88,9 @@ run_cmd() {
   case $rt in
     host) printf '%s\n' python3 ;;
     gvx) printf '%s\n' "$RUNGVX" run -net=none -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$d:$d" "$IMAGE" python3 ;;
-    gvx-patched) printf '%s\n' "$RUNGVX" run -net=none --user=host \
-      --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host" \
-      --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" python3 ;;
+    gvx-patched) printf '%s\n' "$RUNGVX" run -net=none --user=host --umask host \
+      --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,perms=host" \
+      --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" python3 ;;
   esac
 }
 

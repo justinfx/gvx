@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Phase 5: NFS performance. Host vs rootless Docker vs gvx (default mode and
-# gvx-patched: --user=host with symlinks=host,metadata=host mounts).
+# gvx-patched: --user=host --umask host with symlinks=host,perms=host mounts).
 # RUNTIMES selects a subset, for example RUNTIMES="host gvx gvx-patched".
 # gvx-up and gvx-up-perms run the upstream build (bin/rungvx-upstream, systrap
 # only): defaults, and perms=host with --umask host and --user=<uid>:<gid>.
@@ -139,9 +139,9 @@ run_in() {
               --mount "type=bind,src=$WD,dst=$WD,perms=host" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
     gvx-patched)
-            "$RUNGVX" run "${be[@]}" -net=none --user=host -e TAG="$tag" \
-              --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host" \
-              --mount "type=bind,src=$WD,dst=$WD,symlinks=host,metadata=host" \
+            "$RUNGVX" run "${be[@]}" -net=none --user=host --umask host -e TAG="$tag" \
+              --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,perms=host" \
+              --mount "type=bind,src=$WD,dst=$WD,symlinks=host,perms=host" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
   esac
 }

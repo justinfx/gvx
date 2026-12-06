@@ -12,7 +12,7 @@
 # change: a listing digest (name, type, size, mtime, link target) is taken
 # before and after, and no new or .gvx* names may appear.
 #
-# Cases: "meta" adds symlinks=host,metadata=host and --user=host; "plain"
+# Cases: "meta" adds symlinks=host,perms=host and --user=host; "plain"
 # uses the defaults. With bin/rungvx-upstream: "up" is its overlay syntax
 # (src=DIR, no driver), "up-perms" adds perms=host, --umask host and
 # --user=<uid>:<gid> (upstream may reject perms= on an overlay).
@@ -70,8 +70,8 @@ run_case() { # case lower_label lower_path file link stat
   local ovl="type=overlay,src=$lower,dst=$lower,driver=hostfs" bin=$RUNGVX
   case $cas in
     meta)
-      ovl+=",symlinks=host,metadata=host"; user=(--user=host)
-      for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host,metadata=host"); done ;;
+      ovl+=",symlinks=host,perms=host"; user=(--user=host --umask host)
+      for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host,perms=host"); done ;;
     plain)
       for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done ;;
     up|up-perms)

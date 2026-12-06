@@ -48,8 +48,8 @@ print("ops", done)
 print("wall_us", int((time.monotonic() - t0) * 1e6))'
 
 d="$WD/files"; mkdir "$d"
-cmd=("$RUNGVX" run -net=none --user=host
-  --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" python3)
+cmd=("$RUNGVX" run -net=none --user=host --umask host
+  --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" python3)
 
 echo "# phase5h $(git -C "$(dirname "$0")" rev-parse --short HEAD) N=$N DEPTH=$DEPTH"
 "${cmd[@]}" -c "$LOOP" create "$d" "$N" </dev/null >/dev/null 2>&1

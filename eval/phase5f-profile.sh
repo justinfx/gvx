@@ -37,8 +37,8 @@ else:
 print("loop_us_per_entry %.1f" % ((time.monotonic() - t0) * 1e6 / n))'
 
 run() { # mode [profile prefix]
-  GVX_PROFILE=${2:-} "$RUNGVX" run -net=none -lockdown=false --user=host \
-    --mount "type=bind,src=$WD/d,dst=$WD/d,symlinks=host,metadata=host" \
+  GVX_PROFILE=${2:-} "$RUNGVX" run -net=none -lockdown=false --user=host --umask host \
+    --mount "type=bind,src=$WD/d,dst=$WD/d,symlinks=host,perms=host" \
     "$IMAGE" python3 -c "$LOOP" "$1" "$WD/d" "$N" </dev/null
 }
 

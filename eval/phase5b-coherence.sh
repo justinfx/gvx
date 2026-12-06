@@ -40,7 +40,7 @@ run_case() {
     host)   D="$d" END=$end bash -c "$POLL" >"$log" 2>&1 & ;;
     docker) docker run --rm --pull=never --network none -e D="$d" -e END=$end -v "$d:$d" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
     gvx)    "$RUNGVX" run -net=none -e D="$d" -e END=$end -v "$d:$d" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
-    gvx-patched) "$RUNGVX" run -net=none --user=host -e D="$d" -e END=$end --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
+    gvx-patched) "$RUNGVX" run -net=none --user=host --umask host -e D="$d" -e END=$end --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
     gvx-up) "$RUNGVX_UP" run -net=none -e D="$d" -e END=$end -v "$d:$d" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
     gvx-up-perms) "$RUNGVX_UP" run -net=none --umask host --user="$(id -u):$(id -g)" -e D="$d" -e END=$end --mount "type=bind,src=$d,dst=$d,perms=host" "$IMAGE" bash -c "$POLL" </dev/null >"$log" 2>&1 & ;;
   esac

@@ -92,10 +92,10 @@ run_cmd() { # runtime -> command words on stdout, one per line
     gvx) printf '%s\n' "$RUNGVX" run -net=none -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$d:$d" "$IMAGE" python3 ;;
     gvx-patched)
       # NO_TOOL=1 leaves out the read-only tool mount (walk needs it).
-      local tool=(--mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host")
+      local tool=(--mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,perms=host")
       [ "${NO_TOOL:-0}" = 1 ] && tool=()
-      printf '%s\n' "$RUNGVX" run -net=none --user=host "${tool[@]}" \
-      --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" python3 ;;
+      printf '%s\n' "$RUNGVX" run -net=none --user=host --umask host "${tool[@]}" \
+      --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" python3 ;;
   esac
 }
 

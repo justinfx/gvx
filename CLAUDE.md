@@ -4,7 +4,7 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 
 ## Branches
 
-- Feature branches start from the tested upstream tag and hold one change each, ready for an upstream PR: `kvm-backend`, later `hostfs-absolute-symlinks`, `hostfs-passthrough-writes`, `hostfs-overlay-lower`.
+- Feature branches start from the tested upstream tag and hold one change each, ready for an upstream PR. Current base: upstream tag `v0.34.10002026113000`; branches ported to it carry a `-v34` suffix where an older v0.31 branch exists. The v0.31 `eval` is kept as `eval-v31`.
 - `eval` = the upstream tag + this file + `eval/` + merges of the feature branches. Build and test from `eval`. Never send it upstream. Rebuild it from scratch when moving to a new upstream tag.
 - `upstream` remote: https://github.com/gfire-sigs/gvx
 
@@ -51,9 +51,9 @@ See eval/STATUS.md for current state, results and next steps. Update it at the e
 
 1. `kvm-backend`: expose the vendored upstream KVM platform (`pkg/sentry/platform/kvm`) as `--backend=kvm`. Done. Stacked branch `kvm-auto` adds `--backend=auto` (the default): KVM on bare metal with a usable `/dev/kvm`, else systrap. `--backend=kvm` or `systrap` still forces one.
 2. `hostfs-absolute-symlinks`: opt-in `symlinks=host` mount mode; host links shown verbatim and resolved in the guest mount view. See eval/specs/hostfs-absolute-symlinks.md.
-3. `hostfs-passthrough-writes`: opt-in `metadata=host` mount mode plus `--user=host`. See eval/specs/hostfs-passthrough-writes.md.
-4. `hostfs-create-lookup`: create-first instead of lookup-then-create, and the new file's metadata read from the client cache. Measured with mountstats: create is CREATE + SETATTR, 2 NFS RPCs, as on the host (was 4). See eval/specs/hostfs-create-lookup.md.
+3. Replaced at v0.34 by upstream `perms=host` and `--umask`. Kept on top: `gvx-user-host` (`--user=host`: host uid, gid and all supplementary groups) and `hostfs-perm-host-symlinks` (stacked on `hostfs-absolute-symlinks-v34`; `perms=host,symlinks=host` creates guest links verbatim on the host, absolute and escaping included; upstream rejects them with EACCES).
+4. `hostfs-create-lookup`: create-first instead of lookup-then-create, and the new file's metadata read from the client cache. Measured at v0.31 with mountstats: create is CREATE + SETATTR, 2 NFS RPCs, as on the host (was 4; upstream v0.34 is also 4). See eval/specs/hostfs-create-lookup.md.
 5. `hostfs-sweep-names`: list names only in the startup sweeps (NFSv3 left entry types unknown, so each start stat-ed the whole mount root).
-6. `hostfs-unlink-cached`: stacked on `hostfs-passthrough-writes` and `hostfs-create-lookup`; in `metadata=host` mode unlink reads the client attribute cache. Upstream PR depends on both.
+6. `hostfs-unlink-cached`: stacked on `hostfs-create-lookup`; with `perms=host` unlink reads the client attribute cache.
 7. `hostfs-dirent-buffer`: 8 KiB getdents chunks on Linux so the NFS client keeps READDIRPLUS; the first listing of 2000 new files 469 -> about 200 us per entry.
-8. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
+8. Replaced at v0.34 by the upstream overlay with a host directory lower. Kept on top: `hostfs-overlay-lower-opts` (stacked on `hostfs-absolute-symlinks-v34`): `symlinks=` and `perms=host` on that lower.

@@ -45,8 +45,8 @@ for p in $PROCS; do
   for r in $(seq "$REPS"); do
     d="$WD/p$p-r$r"; mkdir "$d"
     if [ "$p" = default ]; then envp=(env -u GOMAXPROCS); else envp=(env GOMAXPROCS="$p"); fi
-    "${envp[@]}" "$RUNGVX" run -net=none --user=host \
-      --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" \
+    "${envp[@]}" "$RUNGVX" run -net=none --user=host --umask host \
+      --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" \
       python3 -c "$LOOP" "$d" "$N" </dev/null 2>&1 |
       awk -v p="$p" -v r="$r" 'NF == 2 && $2 ~ /^[0-9]+$/ { printf "R\t%s\t%s\t%s\t%s\n", p, r, $1, $2 }'
   done

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Phase 1b: metadata=host (passthrough writes) and --user=host.
+# Phase 1b: perms=host (passthrough writes) and --user=host.
 # See eval/specs/hostfs-passthrough-writes.md section 7.4.
 #
 # Writes only inside $GROUP_DIR/p1b-<host>-<pid>, removed at exit. The
 # read-only probe dir is mounted readonly and only read.
 #
 # Runs:
-#   R1 metadata=host, guest root
-#   R2 metadata=host, --user=host (host umask 022, then 002)
-#   R1 and R2 also set symlinks=host; R2nosym shows metadata=host without it
+#   R1 perms=host, guest root
+#   R2 perms=host, --user=host --umask host (host umask 022, then 002)
+#   R1 and R2 also set symlinks=host; R2nosym shows perms=host without it
 #   R3 default mode, guest root (control)
-#   R4 metadata=host,readonly on the read-only probe dir, --user=host and --user=1234
+#   R4 perms=host,readonly on the read-only probe dir, --user=host --umask host and --user=1234
 #   U* the same with the upstream build (bin/rungvx-upstream) and its own
 #      options: perms=host with --umask host, as guest root (U1) and as
 #      --user=<uid>:<gid> (U2, U2u002), default mode (U3), readonly probe (U4)
@@ -81,10 +81,10 @@ run() { # tag umask mount-opts extra-args...
   hostcheck "$w"
 }
 
-run R1 022 ",metadata=host,symlinks=host"
-run R2 022 ",metadata=host,symlinks=host" --user=host
-run R2u002 002 ",metadata=host,symlinks=host" --user=host
-run R2nosym 022 ",metadata=host" --user=host
+run R1 022 ",perms=host,symlinks=host"
+run R2 022 ",perms=host,symlinks=host" --user=host --umask host
+run R2u002 002 ",perms=host,symlinks=host" --user=host --umask host
+run R2nosym 022 ",perms=host" --user=host --umask host
 run R3 022 ""
 
 if [ -x "$RUNGVX_UP" ]; then
@@ -104,7 +104,7 @@ r E16_write touch /ro/gvx-probe'
 for u in host 1234; do
   sec "R4 readonly probe, --user=$u"
   "$RUNGVX" run -net=none --user="$u" -e TAG="R4-$u" -e RO_NAME="$RO_NAME" \
-    --mount "type=bind,src=$RO_DIR,dst=/ro,readonly,metadata=host" "$IMAGE" sh -c "$ROINNER" </dev/null 2>&1 | grep -v '^rungvx: platform'
+    --mount "type=bind,src=$RO_DIR,dst=/ro,readonly,perms=host" "$IMAGE" sh -c "$ROINNER" </dev/null 2>&1 | grep -v '^rungvx: platform'
 done
 if [ -x "$RUNGVX_UP" ]; then
   sec "U4 readonly probe, upstream perms=host, --user=$ME:$MYGID"
