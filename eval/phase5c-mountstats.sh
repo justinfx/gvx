@@ -41,12 +41,14 @@ FST=$(findmnt -T "$WD" -n -o FSTYPE)
 case "$FST" in nfs|nfs4) ;; *) echo "FATAL: $WD is on $FST, not NFS"; exit 1 ;; esac
 grep -q " mounted on $MNT with fstype nfs" /proc/self/mountstats || { echo "FATAL: $MNT not in /proc/self/mountstats"; exit 1; }
 
-# Per-op counts ("OP count" lines) for the mount at $MNT.
+# Per-op counts ("OP count" lines) and execute time ("OP.ms ms" lines) for
+# the mount at $MNT. Execute time is field 9 of a per-op row: from queueing
+# the RPC to its reply, summed over calls.
 snap() {
   awk -v m="$MNT" '
     /^device / { cur = ($5 == m) ; next }
     cur && /per-op statistics/ { ops = 1; next }
-    cur && ops && $1 ~ /^[A-Z_0-9]+:$/ { sub(":", "", $1); print $1, $2 }
+    cur && ops && $1 ~ /^[A-Z_0-9]+:$/ { sub(":", "", $1); print $1, $2; print $1 ".ms", $9 }
   ' /proc/self/mountstats
 }
 
@@ -86,7 +88,7 @@ measure() { # runtime mode dir n -> "OP delta" lines
 
 echo "WD=$WD MNT=$MNT N=$N REPS=$REPS RUNTIMES=$RUNTIMES"
 findmnt -T "$WD" -n -o OPTIONS | cut -c1-160
-echo "Columns: runtime mode rep op per_file (delta minus N=0 baseline, divided by N)"
+echo "Columns: runtime mode rep op per_file total (delta minus N=0 baseline; total undivided; OP.ms rows are RPC execute ms)"
 
 for rt in $RUNTIMES; do
   for rep in $(seq "$REPS"); do
@@ -96,16 +98,16 @@ for rt in $RUNTIMES; do
       main=$(measure "$rt" "$mode" "$d" "$N")
       [ "$(find "$d" -maxdepth 1 -name 'f*' | wc -l)" -eq "$N" ] || echo "WARN: $rt $mode: file count != $N"
       join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
-        awk -v rt="$rt" -v m="$mode" -v r="$rep" -v n="$N" '{ printf "R\t%s\t%s\t%s\t%s\t%.2f\n", rt, m, r, $1, ($2 - $3) / n }'
+        awk -v rt="$rt" -v m="$mode" -v r="$rep" -v n="$N" '{ printf "R\t%s\t%s\t%s\t%s\t%.3f\t%d\n", rt, m, r, $1, ($2 - $3) / n, $2 - $3 }'
       if [ "$mode" = create ]; then
         base=$(measure "$rt" scandir "$d" 0)
         main=$(measure "$rt" scandir "$d" "$N")
         join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
-          awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tscandir\t%s\t%s\t%.2f\n", rt, r, $1, ($2 - $3) / n }'
+          awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tscandir\t%s\t%s\t%.3f\t%d\n", rt, r, $1, ($2 - $3) / n, $2 - $3 }'
         base=$(measure "$rt" unlink "$d" 0)
         main=$(measure "$rt" unlink "$d" "$N")
         join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
-          awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tunlink\t%s\t%s\t%.2f\n", rt, r, $1, ($2 - $3) / n }'
+          awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tunlink\t%s\t%s\t%.3f\t%d\n", rt, r, $1, ($2 - $3) / n, $2 - $3 }'
       fi
     done
   done
