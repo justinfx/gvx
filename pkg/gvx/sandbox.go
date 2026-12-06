@@ -69,6 +69,7 @@ type Sandbox struct {
 	layerBytes          uint64
 	workspace           *hostfs.Workspace
 	workspaces          []*hostfs.Workspace
+	hostIdent           *hostIdentity // host process identity; nil unless needed
 	volumes             []*ext4lite.Volume
 	rootVolume          *ext4lite.Volume
 	rootUpperExisting   bool
@@ -259,6 +260,7 @@ func New(ctx context.Context, cfg Config) (_ *Sandbox, retErr error) {
 		detachDebugLog: attachDebugLogSink(cfg.DebugLog),
 	}
 	sb.initControlState()
+	sb.captureHostIdentity()
 	cleanup := func(cause error) (*Sandbox, error) {
 		return nil, errors.Join(cause, sb.Close())
 	}

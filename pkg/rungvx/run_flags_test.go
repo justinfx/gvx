@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -323,5 +324,46 @@ func TestRunFlagsMountVolumeSizeAndEphemeral(t *testing.T) {
 		if !badDone || code != 2 || !strings.Contains(badStderr, "--mount") {
 			t.Fatalf("--mount %q = (code=%d, done=%v, stderr=%q), want usage error 2", bad, code, badDone, badStderr)
 		}
+	}
+}
+
+func TestRunFlagsHostUser(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantUser string
+		wantHost bool
+	}{
+		{"keyword", []string{"--user=host", "-image=x"}, "", true},
+		{"keyword with space", []string{"-u", " host ", "-image=x"}, "", true},
+		{"host group", []string{"--user=host:host", "-image=x"}, "host:host", false},
+		{"number", []string{"--user=1000", "-image=x"}, "1000", false},
+		{"unset", []string{"-image=x"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc, _, done, stderr := parse(t, tc.args...)
+			if done {
+				t.Fatalf("parseRunArgs ended the command: %s", stderr)
+			}
+			if rc.cfg.User != tc.wantUser || rc.cfg.HostIdentity != tc.wantHost {
+				t.Fatalf("User = %q, HostIdentity = %v, want %q, %v", rc.cfg.User, rc.cfg.HostIdentity, tc.wantUser, tc.wantHost)
+			}
+		})
+	}
+}
+
+func TestRunFlagsMountMetadata(t *testing.T) {
+	rc, _, done, stderr := parse(t, "--mount", "type=bind,src="+t.TempDir()+",dst=/p,metadata=host", "-image=x")
+	if runtime.GOOS != "linux" {
+		if !done || !strings.Contains(stderr, "Linux") {
+			t.Fatalf("metadata=host off Linux = (done=%v, stderr=%q), want a usage error", done, stderr)
+		}
+		return
+	}
+	if done {
+		t.Fatalf("parseRunArgs ended the command: %s", stderr)
+	}
+	if len(rc.cfg.Mounts) != 1 || rc.cfg.Mounts[0].Metadata != gvx.MetadataHost {
+		t.Fatalf("Mounts = %+v, want one mount with Metadata host", rc.cfg.Mounts)
 	}
 }

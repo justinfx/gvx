@@ -89,6 +89,7 @@ func TestMetadataModeConfigValidation(t *testing.T) {
 		{"invalid Mount.Metadata", Config{Mounts: []Mount{{Kind: MountBind, HostPath: wsDir, GuestPath: "/w", Metadata: "bogus"}}}},
 		{"Metadata on tmpfs", Config{Mounts: []Mount{{Kind: MountTmpfs, GuestPath: "/t", Metadata: MetadataVirtual}}}},
 		{"Metadata on volume", Config{Mounts: []Mount{{Kind: MountVolume, VolumeName: "vol", Driver: DriverHostfs, GuestPath: "/v", Metadata: MetadataVirtual}}}},
+		{"HostIdentity with User", Config{HostIdentity: true, User: "1000"}},
 		{"Metadata on single-file bind mount", Config{Mounts: []Mount{{Kind: MountBind, HostPath: filePath, GuestPath: "/f", Metadata: MetadataVirtual}}}},
 	}
 	hostCfgs := []struct {

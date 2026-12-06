@@ -479,6 +479,12 @@ type Config struct {
 	// of the guest. The empty string means the image User, and then root.
 	User string
 
+	// HostIdentity runs the guest as the effective user, effective group and
+	// supplementary groups of the host process. It excludes User, and takes
+	// the place of the image User. Use it with mounts that set metadata=host,
+	// so that the checks of the Sentry and of the host kernel agree. Linux only.
+	HostIdentity bool
+
 	// Hostname is the hostname of the guest. The default is "gvx".
 	Hostname string
 
@@ -880,6 +886,14 @@ func (c *Config) normalizeWithMode(hasManifestLayers bool) error {
 			}
 		}
 		c.DynamicPortAddrs = normalized
+	}
+	if c.HostIdentity {
+		if c.User != "" {
+			return fmt.Errorf("%w: HostIdentity excludes User", ErrInvalidConfig)
+		}
+		if runtime.GOOS != "linux" {
+			return fmt.Errorf("%w: HostIdentity is supported on Linux hosts only", ErrInvalidConfig)
+		}
 	}
 	if err := c.validateMounts(); err != nil {
 		return err
