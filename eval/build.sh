@@ -27,6 +27,21 @@ exec "$EVAL_DIR/bin/rungvx" "\$@"
 WRAP
 chmod +x "$EVAL_DIR/bin/rungvx-kvm"
 
+# UPSTREAM_TAG (default v0.34.10002026113000) is also built, unmodified, into
+# bin/rungvx-upstream for side-by-side runs. Skipped when the tag is missing;
+# fetch it with: git fetch origin tag <tag>.
+UPSTREAM_TAG=${UPSTREAM_TAG:-v0.34.10002026113000}
+if git -C "$ROOT" rev-parse -q --verify "refs/tags/$UPSTREAM_TAG" >/dev/null; then
+  src="$EVAL_DIR/bin/src-upstream"
+  rm -rf -- "$src"; mkdir -p "$src"
+  git -C "$ROOT" archive "$UPSTREAM_TAG" | tar -x -C "$src"
+  ( cd "$src" && time go build -o "$EVAL_DIR/bin/rungvx-upstream" ./cmd/rungvx )
+  rm -rf -- "$src"
+  echo "upstream: $UPSTREAM_TAG -> bin/rungvx-upstream ($("$EVAL_DIR/bin/rungvx-upstream" version | head -1))"
+else
+  echo "upstream: tag $UPSTREAM_TAG missing, bin/rungvx-upstream not built"
+fi
+
 desc=$(git -C "$ROOT" describe --always --dirty)
 echo "built=$(date -Is) commit=$desc $("$EVAL_DIR/bin/rungvx" version | head -1)" >"$EVAL_DIR/bin/BUILD"
 cat "$EVAL_DIR/bin/BUILD"

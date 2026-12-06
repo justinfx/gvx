@@ -8,6 +8,8 @@ if [ -f "$EVAL_DIR/site.env" ]; then
   set +a
 fi
 RUNGVX=${RUNGVX:-$EVAL_DIR/bin/rungvx}
+# Unmodified upstream build (eval/build.sh, UPSTREAM_TAG) for side-by-side runs.
+RUNGVX_UP=${RUNGVX_UP:-$EVAL_DIR/bin/rungvx-upstream}
 
 need() {
   local v

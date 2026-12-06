@@ -13,7 +13,9 @@
 # before and after, and no new or .gvx* names may appear.
 #
 # Cases: "meta" adds symlinks=host,metadata=host and --user=host; "plain"
-# uses the defaults.
+# uses the defaults. With bin/rungvx-upstream: "up" is its overlay syntax
+# (src=DIR, no driver), "up-perms" adds perms=host, --umask host and
+# --user=<uid>:<gid> (upstream may reject perms= on an overlay).
 #
 # Writes on the host only in a fresh directory under the tmp allocation (the
 # fixture), removed at exit. LINKFARM_DIR is only read.
@@ -65,15 +67,25 @@ r count_after sh -c "ls -A \"$L\" | wc -l"'
 
 run_case() { # case lower_label lower_path file link stat
   local cas=$1 label=$2 lower=$3 file=$4 link=$5 st=$6 before after extra=() user=()
-  local ovl="type=overlay,src=$lower,dst=$lower,driver=hostfs"
-  if [ "$cas" = meta ]; then
-    ovl+=",symlinks=host,metadata=host"; user=(--user=host)
-    for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
-  else
-    for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done
-  fi
+  local ovl="type=overlay,src=$lower,dst=$lower,driver=hostfs" bin=$RUNGVX
+  case $cas in
+    meta)
+      ovl+=",symlinks=host,metadata=host"; user=(--user=host)
+      for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done ;;
+    plain)
+      for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done ;;
+    up|up-perms)
+      # Upstream syntax: a host path src without driver=.
+      bin=$RUNGVX_UP; ovl="type=overlay,src=$lower,dst=$lower"
+      if [ "$cas" = up-perms ]; then
+        ovl+=",perms=host"; user=(--umask host --user="$(id -u):$(id -g)")
+        for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,perms=host"); done
+      else
+        for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done
+      fi ;;
+  esac
   before=$(digest "$lower")
-  "$RUNGVX" run -net=none "${user[@]}" "${extra[@]}" --mount "$ovl" \
+  "$bin" run -net=none "${user[@]}" "${extra[@]}" --mount "$ovl" \
     -e "CASE=$cas" -e "LOWER=$label" "$IMAGE" sh -c "$INNER" sh "$lower" "$file" "$link" "$st" </dev/null 2>&1 |
     grep -E '^R|rungvx:|error' | head -20
   after=$(digest "$lower")
@@ -88,7 +100,9 @@ LINK=$(find "$LINKFARM_DIR" -maxdepth 1 -type l -xtype d 2>/dev/null | sort | he
 STATF=$(find "$LINKFARM_DIR" -maxdepth 1 \( -type f -o -type d \) ! -path "$LINKFARM_DIR" 2>/dev/null | sort | head -1)
 echo "LINKFARM_DIR=$LINKFARM_DIR LINK=${LINK:-none} STATF=${STATF:-none}"
 echo "# R case lower check rc result; H case lower host_unchanged"
-for cas in meta plain; do
+CASES="meta plain"
+[ -x "$RUNGVX_UP" ] && CASES+=" up up-perms"
+for cas in $CASES; do
   run_case "$cas" fixture "$FIX" "$FIX/file" "$FIX/abslink" "$FIX/grp"
   [ -n "$LINK" ] && run_case "$cas" linkfarm "$LINKFARM_DIR" "" "$LINK" "${STATF:-$LINKFARM_DIR}"
 done

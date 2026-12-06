@@ -11,6 +11,9 @@
 #   R1 and R2 also set symlinks=host; R2nosym shows metadata=host without it
 #   R3 default mode, guest root (control)
 #   R4 metadata=host,readonly on the read-only probe dir, --user=host and --user=1234
+#   U* the same with the upstream build (bin/rungvx-upstream) and its own
+#      options: perms=host with --umask host, as guest root (U1) and as
+#      --user=<uid>:<gid> (U2, U2u002), default mode (U3), readonly probe (U4)
 #
 # Usage:
 #   ./phase1b-passthrough.sh 2>&1 | tee results/phase1b-<tag>.txt
@@ -73,7 +76,7 @@ run() { # tag umask mount-opts extra-args...
   local tag=$1 um=$2 opts=$3; shift 3
   local w="$D/$tag"; mkdir "$w"
   sec "$tag (host umask $um, mount $opts${*:+, $*})"
-  ( umask "$um"; "$RUNGVX" run -net=none "$@" -e TAG="$tag" -e ME="$ME" -e MYGID="$MYGID" -e NOGRP="$NOGRP" \
+  ( umask "$um"; "${BIN:-$RUNGVX}" run -net=none "$@" -e TAG="$tag" -e ME="$ME" -e MYGID="$MYGID" -e NOGRP="$NOGRP" \
       --mount "type=bind,src=$w,dst=/w$opts" "$IMAGE" sh -c "$INNER" </dev/null 2>&1 | grep -v '^rungvx: platform' )
   hostcheck "$w"
 }
@@ -83,6 +86,15 @@ run R2 022 ",metadata=host,symlinks=host" --user=host
 run R2u002 002 ",metadata=host,symlinks=host" --user=host
 run R2nosym 022 ",metadata=host" --user=host
 run R3 022 ""
+
+if [ -x "$RUNGVX_UP" ]; then
+  BIN=$RUNGVX_UP run U1 022 ",perms=host" --umask host
+  BIN=$RUNGVX_UP run U2 022 ",perms=host" --umask host --user="$ME:$MYGID"
+  BIN=$RUNGVX_UP run U2u002 002 ",perms=host" --umask host --user="$ME:$MYGID"
+  BIN=$RUNGVX_UP run U3 022 ""
+else
+  echo "note: $RUNGVX_UP missing, upstream runs skipped"
+fi
 
 ROINNER='r() { n=$1; shift; o=$("$@" 2>&1); c=$?; printf "R\t%s\t%s\t%s\t%s\n" "$TAG" "$n" "$c" "$(printf %s "$o" | tr "\n" " " | cut -c1-120)"; }
 r id id
@@ -94,6 +106,11 @@ for u in host 1234; do
   "$RUNGVX" run -net=none --user="$u" -e TAG="R4-$u" -e RO_NAME="$RO_NAME" \
     --mount "type=bind,src=$RO_DIR,dst=/ro,readonly,metadata=host" "$IMAGE" sh -c "$ROINNER" </dev/null 2>&1 | grep -v '^rungvx: platform'
 done
+if [ -x "$RUNGVX_UP" ]; then
+  sec "U4 readonly probe, upstream perms=host, --user=$ME:$MYGID"
+  "$RUNGVX_UP" run -net=none --user="$ME:$MYGID" -e TAG="U4" -e RO_NAME="$RO_NAME" \
+    --mount "type=bind,src=$RO_DIR,dst=/ro,readonly,perms=host" "$IMAGE" sh -c "$ROINNER" </dev/null 2>&1 | grep -v '^rungvx: platform'
+fi
 [ -e "$RO_DIR/gvx-probe" ] && echo "FATAL: readonly mount was written: $RO_DIR/gvx-probe"
 [ -e "$RO_DIR/.gvx_meta.lock" ] && echo "note: $RO_DIR has a .gvx_meta.lock (check it predates this run)"
 true

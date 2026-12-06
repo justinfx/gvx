@@ -2,6 +2,8 @@
 # Phase 5: NFS performance. Host vs rootless Docker vs gvx (default mode and
 # gvx-patched: --user=host with symlinks=host,metadata=host mounts).
 # RUNTIMES selects a subset, for example RUNTIMES="host gvx gvx-patched".
+# gvx-up and gvx-up-perms run the upstream build (bin/rungvx-upstream, systrap
+# only): defaults, and perms=host with --umask host and --user=<uid>:<gid>.
 # Append -systrap or -kvm to a gvx runtime to force the backend, for example
 # RUNTIMES="host gvx-patched-kvm gvx-patched-systrap".
 #
@@ -118,6 +120,7 @@ run_in() {
   local cmd=$1 be=() tag
   tag=$rt
   case $rt in
+    gvx-up*) ;;
     gvx*-systrap) be=(--backend=systrap); rt=${rt%-systrap} ;;
     gvx*-kvm)     be=(--backend=kvm); rt=${rt%-kvm} ;;
   esac
@@ -127,6 +130,13 @@ run_in() {
               --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,bind-propagation=rslave" \
               -v "$WD:$WD" "$IMAGE" bash -c "$cmd" </dev/null 2>&1 ;;
     gvx)    "$RUNGVX" run "${be[@]}" -net=none -e TAG="$tag" -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$WD:$WD" \
+              "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
+    gvx-up) "$RUNGVX_UP" run -net=none -e TAG="$tag" -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$WD:$WD" \
+              "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
+    gvx-up-perms)
+            "$RUNGVX_UP" run -net=none --umask host --user="$(id -u):$(id -g)" -e TAG="$tag" \
+              --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,perms=host" \
+              --mount "type=bind,src=$WD,dst=$WD,perms=host" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
     gvx-patched)
             "$RUNGVX" run "${be[@]}" -net=none --user=host -e TAG="$tag" \
