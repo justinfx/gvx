@@ -425,6 +425,12 @@ type Config struct {
 	// defaults to SymlinkVirtual. SymlinkHost is Linux only.
 	WorkspaceSymlinkMode SymlinkMode
 
+	// WorkspaceMetadata selects where hostfs keeps modes, owners and symbolic
+	// links of WorkspacePath. Empty defaults to MetadataVirtual. MetadataHost
+	// is Linux only and excludes WorkspaceMetaDir and a WorkspaceSymlinkMode
+	// other than empty or SymlinkHost.
+	WorkspaceMetadata MetadataMode
+
 	// Mounts lists extra guest mounts: bind mounts of host directories, named
 	// volumes, and tmpfs mounts. WorkspacePath and WorkspaceReadOnly stay the
 	// shorthand for the bind mount at /workspace, so no entry of Mounts may use
