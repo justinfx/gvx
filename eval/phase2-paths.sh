@@ -67,6 +67,8 @@ ROMOUNTS=()
 for t in "${TOPS[@]}"; do ROMOUNTS+=(-v "$t:$t:ro"); done
 RSLAVE=()
 for t in "${TOPS[@]}"; do RSLAVE+=(--mount "type=bind,src=$t,dst=$t,readonly,bind-propagation=rslave"); done
+SYMHOST=()
+for t in "${TOPS[@]}"; do SYMHOST+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
 ENVS=(-e "BASE=$BASE" -e "SAFE_TMP=$SAFE_TMP" -e "TOOL_DIR=$TOOL_DIR" -e "ENV_BOOTSTRAP=$ENV_BOOTSTRAP" -e "ENV_RESOLVE=$ENV_RESOLVE" -e "TOOL_NAME=$TOOL_NAME" -e "USER=${USER:-$(id -un)}" -e "HOME=/tmp")
 
 sec "docker (default bind)"
@@ -81,11 +83,15 @@ sec "gvx"
 next_cand
 case_run gvx "$RUNGVX" run "${ENVS[@]}" -e TAG=gvx -e "CAND=$CAND" "${ROMOUNTS[@]}" "$IMAGE" bash -c "$INNER"
 
+sec "gvx (symlinks=host)"
+next_cand
+case_run gvx-symhost "$RUNGVX" run "${ENVS[@]}" -e TAG=gvx-symhost -e "CAND=$CAND" "${SYMHOST[@]}" "$IMAGE" bash -c "$INNER"
+
 sec "host (last, so it doesn't pre-trigger autofs for the others)"
 next_cand
 case_run host env TAG=host BASE="$BASE" CAND="$CAND" SAFE_TMP="$SAFE_TMP" TOOL_DIR="$TOOL_DIR" ENV_BOOTSTRAP="$ENV_BOOTSTRAP" ENV_RESOLVE="$ENV_RESOLVE" TOOL_NAME="$TOOL_NAME" bash -c "$INNER"
 
 sec "summary (rc / time)"
 printf '%s\n' "${results[@]}" | awk -F'\t' '$1=="R"{v[$2,$3]=$4"/"$5; if(!($3 in seen)){seen[$3]=1; ops[++n]=$3}}
-  END{ split("host docker docker-rslave gvx",T," "); printf "%-15s","op"; for(i=1;i<=4;i++) printf "%-16s",T[i]; print "";
-       for(j=1;j<=n;j++){ printf "%-15s",ops[j]; for(i=1;i<=4;i++){x=v[T[i],ops[j]]; printf "%-16s",(x==""?"-":x)} print "" } }'
+  END{ split("host docker docker-rslave gvx gvx-symhost",T," "); printf "%-15s","op"; for(i=1;i<=5;i++) printf "%-16s",T[i]; print "";
+       for(j=1;j<=n;j++){ printf "%-15s",ops[j]; for(i=1;i<=5;i++){x=v[T[i],ops[j]]; printf "%-16s",(x==""?"-":x)} print "" } }'

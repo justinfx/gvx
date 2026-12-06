@@ -5,13 +5,16 @@ Updated 2026-12-06.
 ## Where things stand
 
 - `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
-- `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` merged.
+- `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
+- `hostfs-absolute-symlinks` (0eab901): `--mount ...,symlinks=host`. Unit tests pass on macOS (Linux-only tests compile, not yet run). Spec section 8.1 e2e test not written yet.
+- `eval/phase5c-mountstats.sh`: NFS RPCs per create/unlink, host vs gvx. Not yet run.
+- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`.
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
 ## Next tasks, in order
 
-1. Measure NFS RPCs per create (`/proc/self/mountstats` diff, host vs gvx) as described in hostfs-create-lookup.md. Confirms or refutes the 2 vs 3 RPC model.
-2. Implement `hostfs-absolute-symlinks` on its own branch from the upstream tag; merge into `eval`. Verify with phase2 using `--mount ...,symlinks=host` (the phase2 script needs a variant that passes the new option; add it).
+1. On the test host: run `eval/phase5c-mountstats.sh` (confirms or refutes the 2 vs 3 RPC model).
+2. On the test host: run `go test ./pkg/sentry/fsimpl/hostfs ./pkg/gvx -run Symlink`, then `eval/phase2-paths.sh`. Success: `gvx-symhost` lists the link farm, resolves the tmp path, and the environment bootstrap works.
 3. Implement `hostfs-create-lookup`; verify with phase5 (create/unlink rows).
 4. Implement `hostfs-passthrough-writes` (9 commits); verify with phase1 plus `--user=host`.
 5. Optional: KVM auto-selection (bare metal + usable `/dev/kvm`, else systrap).
