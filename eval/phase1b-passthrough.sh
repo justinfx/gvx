@@ -8,6 +8,7 @@
 # Runs:
 #   R1 metadata=host, guest root
 #   R2 metadata=host, --user=host (host umask 022, then 002)
+#   R1 and R2 also set symlinks=host; R2nosym shows metadata=host without it
 #   R3 default mode, guest root (control)
 #   R4 metadata=host,readonly on the read-only probe dir, --user=host and --user=1234
 #
@@ -49,6 +50,7 @@ r() { n=$1; shift; o=$("$@" 2>&1); c=$?; printf "R\t%s\t%s\t%s\t%s\n" "$TAG" "$n
 r id id
 r E1_touch touch /w/f
 r E2_mkdir mkdir /w/d
+r stat_created stat -c "%a %u:%g %n" /w/f /w/d
 r E3_suid install -m 4755 /bin/true /w/x
 r E4_chmod chmod 600 /w/f
 r E5_chgrp_own chgrp "$MYGID" /w/f
@@ -76,9 +78,10 @@ run() { # tag umask mount-opts extra-args...
   hostcheck "$w"
 }
 
-run R1 022 ",metadata=host"
-run R2 022 ",metadata=host" --user=host
-run R2u002 002 ",metadata=host" --user=host
+run R1 022 ",metadata=host,symlinks=host"
+run R2 022 ",metadata=host,symlinks=host" --user=host
+run R2u002 002 ",metadata=host,symlinks=host" --user=host
+run R2nosym 022 ",metadata=host" --user=host
 run R3 022 ""
 
 ROINNER='r() { n=$1; shift; o=$("$@" 2>&1); c=$?; printf "R\t%s\t%s\t%s\t%s\n" "$TAG" "$n" "$c" "$(printf %s "$o" | tr "\n" " " | cut -c1-120)"; }
