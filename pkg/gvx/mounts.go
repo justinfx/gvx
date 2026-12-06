@@ -81,6 +81,12 @@ const (
 	// Unix hosts via symlinkat(2). Non-eligible targets and Windows hosts fall
 	// back to virtual entries in .gvx_meta.
 	SymlinkContained SymlinkMode = "contained"
+
+	// SymlinkHost shows every host symbolic link of the mount to the guest with
+	// its host target string, including absolute targets. The guest resolves the
+	// target in its own mount namespace, so mount the target trees at the same
+	// guest paths. Guest-created links follow SymlinkContained. Linux hosts only.
+	SymlinkHost SymlinkMode = "host"
 )
 
 func parseSymlinkMode(mode SymlinkMode) (SymlinkMode, error) {
@@ -89,16 +95,30 @@ func parseSymlinkMode(mode SymlinkMode) (SymlinkMode, error) {
 		return SymlinkVirtual, nil
 	case SymlinkContained:
 		return SymlinkContained, nil
+	case SymlinkHost:
+		return SymlinkHost, nil
 	default:
-		return "", fmt.Errorf("unsupported SymlinkMode %q (use %q or %q)", mode, SymlinkVirtual, SymlinkContained)
+		return "", fmt.Errorf("unsupported SymlinkMode %q (use %q, %q or %q)", mode, SymlinkVirtual, SymlinkContained, SymlinkHost)
 	}
 }
 
-func hostfsSymlinkMode(mode SymlinkMode) hostfs.SymlinkMode {
-	if mode == SymlinkContained {
-		return hostfs.SymlinkContained
+// checkSymlinkModeHost rejects SymlinkHost on hosts other than Linux.
+func checkSymlinkModeHost(mode SymlinkMode) error {
+	if mode == SymlinkHost && runtime.GOOS != "linux" {
+		return fmt.Errorf("SymlinkMode %q is supported on Linux hosts only", SymlinkHost)
 	}
-	return hostfs.SymlinkVirtual
+	return nil
+}
+
+func hostfsSymlinkMode(mode SymlinkMode) hostfs.SymlinkMode {
+	switch mode {
+	case SymlinkContained:
+		return hostfs.SymlinkContained
+	case SymlinkHost:
+		return hostfs.SymlinkHost
+	default:
+		return hostfs.SymlinkVirtual
+	}
 }
 
 // Mount describes one extra guest mount. New opens the host directory or the
@@ -177,8 +197,9 @@ type Mount struct {
 
 	// SymlinkMode selects how hostfs stores guest-created symbolic links for
 	// directory bind mounts and DriverHostfs volumes. Empty defaults to
-	// SymlinkVirtual. Multiple mounts of the same host directory must agree on
-	// their effective SymlinkMode.
+	// SymlinkVirtual. SymlinkHost (Linux only) also shows host symbolic links
+	// with absolute or escaping targets. Multiple mounts of the same host
+	// directory must agree on their effective SymlinkMode.
 	SymlinkMode SymlinkMode
 }
 
@@ -307,7 +328,7 @@ func isHostPathSource(src string) bool {
 // ParseMount parses the value of a --mount flag. The keys are type (bind,
 // volume, tmpfs, or overlay; volume when absent), src or source, dst,
 // destination, or target, upper, readonly or ro, size, ephemeral, tmpfs-size,
-// and driver. A bind source must already exist. A volume or overlay source
+// driver, and symlinks (virtual, contained, or host). A bind source must already exist. A volume or overlay source
 // with a path separator sets ImagePath; any other volume or overlay source is
 // a volume name.
 func ParseMount(spec string) (Mount, error) {
@@ -383,6 +404,9 @@ func ParseMount(spec string) (Mount, error) {
 				return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks requires a value", spec)
 			}
 			if _, serr := parseSymlinkMode(SymlinkMode(val)); serr != nil {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: %w", spec, serr)
+			}
+			if serr := checkSymlinkModeHost(SymlinkMode(val)); serr != nil {
 				return Mount{}, fmt.Errorf("gvx: invalid mount %q: %w", spec, serr)
 			}
 			hasSymlinks = true
@@ -653,6 +677,9 @@ func (c *Config) validateMounts() error {
 		if _, err := parseSymlinkMode(c.WorkspaceSymlinkMode); err != nil {
 			return fmt.Errorf("%w: WorkspaceSymlinkMode: %w", ErrInvalidConfig, err)
 		}
+		if err := checkSymlinkModeHost(c.WorkspaceSymlinkMode); err != nil {
+			return fmt.Errorf("%w: WorkspaceSymlinkMode: %w", ErrInvalidConfig, err)
+		}
 	}
 	if c.WorkspacePath != "" {
 		if c.WorkspaceMetaDir != "" {
@@ -895,6 +922,9 @@ func (m Mount) validate() error {
 	}
 	if m.SymlinkMode != "" {
 		if _, err := parseSymlinkMode(m.SymlinkMode); err != nil {
+			return err
+		}
+		if err := checkSymlinkModeHost(m.SymlinkMode); err != nil {
 			return err
 		}
 		switch m.Kind {
