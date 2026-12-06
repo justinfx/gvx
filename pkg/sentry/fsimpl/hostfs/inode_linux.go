@@ -80,6 +80,8 @@ func statxToHostInfo(st *unix.Statx_t) hostInfo {
 		blocks: int64(st.Blocks),
 		nlink:  st.Nlink,
 		perm:   uint32(st.Mode) & 0o7777,
+		uid:    st.Uid,
+		gid:    st.Gid,
 		atime:  time.Unix(st.Atime.Sec, int64(st.Atime.Nsec)),
 		mtime:  time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec)),
 		ctime:  ctime,

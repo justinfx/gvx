@@ -186,7 +186,11 @@ type hostInfo struct {
 	nlink  uint32
 	// perm holds the host permission bits. hostfs uses them only as the
 	// default virtual mode of entries that have no .gvx_meta record.
-	perm  uint32
+	perm uint32
+	// uid and gid are the host owner and group. Only Linux fills them. hostfs
+	// reports them in host metadata mode.
+	uid   uint32
+	gid   uint32
 	atime time.Time
 	mtime time.Time
 	ctime time.Time
