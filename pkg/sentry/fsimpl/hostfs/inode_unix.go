@@ -385,6 +385,19 @@ func (h *hostRoot) fstat(f *os.File) (hostInfo, error) {
 	return info, nil
 }
 
+func (h *hostRoot) fstatCreated(f *os.File) (hostInfo, error) {
+	var info hostInfo
+	if err := withFileFD(f, func(fd int) error {
+		var err error
+		info, err = fstatCreatedInfo(fd)
+		info = h.markVolumeFD(info, fd)
+		return err
+	}); err != nil {
+		return hostInfo{}, fmt.Errorf("hostfs: fstat: %w", err)
+	}
+	return info, nil
+}
+
 func (h *hostRoot) mkdir(rel string) error {
 	parent, name, release, err := h.walkParent(rel)
 	if err != nil {
