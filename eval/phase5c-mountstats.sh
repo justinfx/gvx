@@ -64,7 +64,7 @@ run_loop() { # runtime mode dir n
   local rt=$1 mode=$2 d=$3 n=$4
   case $rt in
     host) python3 -c "$LOOP" "$mode" "$d" "$n" ;;
-    gvx)  "$RUNGVX" run -net=none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
+    gvx)  "$RUNGVX" run -net=none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
     docker) docker run --rm --pull=never --network none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null ;;
   esac
 }
@@ -74,7 +74,7 @@ measure() { # runtime mode dir n -> "OP delta" lines
   a=$(snap)
   run_loop "$@" || echo "WARN: loop failed: $*" >&2
   b=$(snap)
-  join <(sort <<<"$a") <(sort <<<"$b") | awk '{ d = $3 - $2; if (d) print $1, d }'
+  join <(sort <<<"$a") <(sort <<<"$b") | awk 'NF == 3 { d = $3 - $2; if (d) print $1, d }'
 }
 
 echo "WD=$WD MNT=$MNT N=$N REPS=$REPS RUNTIMES=$RUNTIMES"
@@ -88,12 +88,12 @@ for rt in $RUNTIMES; do
       base=$(measure "$rt" "$mode" "$d" 0)
       main=$(measure "$rt" "$mode" "$d" "$N")
       [ "$(find "$d" -maxdepth 1 -name 'f*' | wc -l)" -eq "$N" ] || echo "WARN: $rt $mode: file count != $N"
-      join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") |
+      join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
         awk -v rt="$rt" -v m="$mode" -v r="$rep" -v n="$N" '{ printf "R\t%s\t%s\t%s\t%s\t%.2f\n", rt, m, r, $1, ($2 - $3) / n }'
       if [ "$mode" = create ]; then
         base=$(measure "$rt" unlink "$d" 0)
         main=$(measure "$rt" unlink "$d" "$N")
-        join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") |
+        join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
           awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tunlink\t%s\t%s\t%.2f\n", rt, r, $1, ($2 - $3) / n }'
       fi
     done
