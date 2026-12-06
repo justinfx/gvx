@@ -36,10 +36,18 @@ Updated 2026-12-06.
   - The `.gvx_meta` leftover under `gvx-patched` is inherited from the `gvx` run in the same work dir (one WD per script run), not created by the patched run (inference; phase1b measured none).
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
+- phase5d at f371399 (KVM, N=2000, host syscalls per guest op, measured): host lstat 1.0, gvx 11.0, gvx-patched 7.3; create 2.0 / 28.7 / 25.5; unlink 1.0 / 16.6 / 13.2; walk per entry 1.7 / 6.1 / 6.0.
+  - Per guest syscall that reaches the host, the KVM exit costs about 3 host calls (`ioctl` 1, `rt_sigprocmask` 1, `rt_sigreturn` 1) plus `futex` about 1. Walk host-fs calls (`statx` 1.23, `getdents64` 0.21, `openat2` 0.20) match the host's; the walk gap is the exit cost, not hostfs (inference from counts).
+  - Redundant `statx`: lstat 2.9 (patched 1.95), create 3.0, unlink 3.9 (patched 2.95), against the host's 1 or 0. Default mode adds `pread64` 2 per op (`.gvx_meta`). create adds `fcntl` 3 and `fstat` 1.
+  - `nanosleep` 0.5 to 8.4 per op: Go scheduler spinning (inference).
+  - Earlier phase3/5: warm walk is 2.65x the host on systrap vs 5.97x on KVM, so `auto` choosing KVM may hurt file-heavy jobs.
+
 ## Next tasks, in order
 
-1. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
-2. Squash test-fix commits on feature branches before upstream PRs.
+1. Cut redundant `statx` calls in hostfs lookup, create and unlink (phase5d); re-measure phase5d and phase5.
+2. Re-run phase5 with `gvx-patched` on systrap to compare file-heavy rows with KVM.
+3. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
+4. Squash test-fix commits on feature branches before upstream PRs.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
