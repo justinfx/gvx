@@ -61,6 +61,10 @@ var ErrCheckpointNATTunnelActive = errors.New("gvx: close active NAT control tun
 // started with an ephemeral ext4lite volume.
 var ErrCheckpointEphemeralVolume = errors.New("gvx: sandboxes with ephemeral ext4lite volumes cannot be checkpointed")
 
+// ErrCheckpointHostOverlay reports that checkpointing rejects sandboxes with
+// an overlay mount over a host directory.
+var ErrCheckpointHostOverlay = errors.New("gvx: sandboxes with an overlay over a host directory cannot be checkpointed")
+
 const (
 	// CheckpointManifestVersion is the version for bundles without a NAT policy
 	// or capped ext4lite volume mounts.
@@ -413,6 +417,11 @@ func (s *Sandbox) checkEphemeralCheckpointGuard() error {
 	s.mu.Unlock()
 	if ephemeral {
 		return ErrCheckpointEphemeralVolume
+	}
+	for _, m := range s.mounts {
+		if m.Kind == MountOverlay && m.workspace != nil {
+			return ErrCheckpointHostOverlay
+		}
 	}
 	return nil
 }
