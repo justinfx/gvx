@@ -14,6 +14,8 @@
 #   create_excl  open(O_CREAT|O_EXCL|O_WRONLY), close
 #   scandir      list the files left by create and lstat each entry
 #   unlink       unlink the files left by create
+#   create_stat  create as above, then stat each file in the same process
+#                (as phase5 meta); subtract create to get the stat RPCs
 #
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
 #
@@ -60,19 +62,23 @@ if mode == "scandir":
         for e in os.scandir(d):
             e.stat(follow_symlinks=False)
     sys.exit(0)
-fl = {"create": os.O_CREAT | os.O_WRONLY, "create_excl": os.O_CREAT | os.O_EXCL | os.O_WRONLY}
+fl = {"create": os.O_CREAT | os.O_WRONLY, "create_excl": os.O_CREAT | os.O_EXCL | os.O_WRONLY, "create_stat": os.O_CREAT | os.O_WRONLY}
 for i in range(n):
     p = os.path.join(d, "f%06d" % i)
     if mode == "unlink":
         os.unlink(p)
     else:
-        os.close(os.open(p, fl[mode], 0o644))'
+        os.close(os.open(p, fl[mode], 0o644))
+if mode == "create_stat":
+    for i in range(n):
+        os.stat(os.path.join(d, "f%06d" % i))'
 
 run_loop() { # runtime mode dir n
   local rt=$1 mode=$2 d=$3 n=$4
   case $rt in
     host) python3 -c "$LOOP" "$mode" "$d" "$n" ;;
     gvx)  "$RUNGVX" run -net=none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
+    gvx-up) "$RUNGVX_UP" run -net=none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
     gvx-up-perms) "$RUNGVX_UP" run -net=none --umask host --user="$(id -u):$(id -g)" --mount "type=bind,src=$d,dst=$d,perms=host" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
     gvx-patched) "$RUNGVX" run -net=none --user=host --umask host --mount "type=bind,src=$d,dst=$d,symlinks=host,perms=host" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
     docker) docker run --rm --pull=never --network none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null ;;
@@ -93,7 +99,7 @@ echo "Columns: runtime mode rep op per_file total (delta minus N=0 baseline; tot
 
 for rt in $RUNTIMES; do
   for rep in $(seq "$REPS"); do
-    for mode in create create_excl; do
+    for mode in ${MODES:-create create_excl create_stat}; do
       d="$WD/$rt-$mode-$rep"; mkdir "$d"
       base=$(measure "$rt" "$mode" "$d" 0)
       main=$(measure "$rt" "$mode" "$d" "$N")
