@@ -52,5 +52,7 @@ See eval/STATUS.md for current state, results and next steps. Update it at the e
 1. `kvm-backend`: expose the vendored upstream KVM platform (`pkg/sentry/platform/kvm`) as `--backend=kvm`. Done. Stacked branch `kvm-auto` adds `--backend=auto` (the default): KVM on bare metal with a usable `/dev/kvm`, else systrap. `--backend=kvm` or `systrap` still forces one.
 2. `hostfs-absolute-symlinks`: opt-in `symlinks=host` mount mode; host links shown verbatim and resolved in the guest mount view. See eval/specs/hostfs-absolute-symlinks.md.
 3. `hostfs-passthrough-writes`: opt-in `metadata=host` mount mode plus `--user=host`. See eval/specs/hostfs-passthrough-writes.md.
-4. `hostfs-create-lookup`: create-first instead of lookup-then-create. Model (inference, to confirm with mountstats): gvx sends 3 NFS RPCs per create (LOOKUP, CREATE EXCLUSIVE, SETATTR) vs 2 on the host; the fix saves the LOOKUP. See eval/specs/hostfs-create-lookup.md.
-5. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
+4. `hostfs-create-lookup`: create-first instead of lookup-then-create, and the new file's metadata read from the client cache. Measured with mountstats: create is CREATE + SETATTR, 2 NFS RPCs, as on the host (was 4). See eval/specs/hostfs-create-lookup.md.
+5. `hostfs-sweep-names`: list names only in the startup sweeps (NFSv3 left entry types unknown, so each start stat-ed the whole mount root).
+6. `hostfs-unlink-cached`: stacked on `hostfs-passthrough-writes` and `hostfs-create-lookup`; in `metadata=host` mode unlink reads the client attribute cache. Upstream PR depends on both.
+7. `hostfs-overlay-lower`: allow a host directory as the lower layer of `--mount type=overlay`.
