@@ -113,8 +113,9 @@ func TestUnlinkOfStaleEntryLooksUpOnce(t *testing.T) {
 	}
 }
 
-// TestCreateFirstSkipsNameLookup checks that the workspace creates a new file
-// without a host lookup of the name. The VFS walk still looks it up once.
+// TestCreateFirstSkipsNameLookup checks that a steady stream of new files in
+// one directory makes no host lookup of names: the first create sets the
+// directory's create-first hint, and later creates go straight to the host.
 func TestCreateFirstSkipsNameLookup(t *testing.T) {
 	e, ch, _ := newCountEnv(t)
 	if !e.ws.plainNames() {
@@ -125,8 +126,60 @@ func TestCreateFirstSkipsNameLookup(t *testing.T) {
 	const n = 10
 	ch.reset()
 	e.createN("d", 2, n)
-	if got := ch.got("lstatAt"); got > n {
-		t.Errorf("%d creates made %d lstatAt calls, want at most %d: %s", n, got, n, ch.dump())
+	if got := ch.got("lstatAt"); got != 0 {
+		t.Errorf("%d creates made %d lstatAt calls, want 0: %s", n, got, ch.dump())
+	}
+	if got := ch.got("openChildAt"); got != n {
+		t.Errorf("%d creates made %d openChildAt calls, want %d: %s", n, got, n, ch.dump())
+	}
+}
+
+// TestCreateFirstHintStopsOnExistingFiles checks that O_CREAT opens of
+// existing files pay at most one failed host create before the directory
+// returns to looking names up first.
+func TestCreateFirstHintStopsOnExistingFiles(t *testing.T) {
+	e, ch, _ := newCountEnv(t)
+	if !e.ws.plainNames() {
+		t.Skip("the volume folds case or keeps name state; create keeps its lookup")
+	}
+	e.mustMkdir("d")
+	// A guest create sets the hint of d.
+	e.createN("d", 0, 1)
+	// Files that a host process made are uncached in the guest.
+	const n = 5
+	for i := 0; i < n; i++ {
+		if err := os.WriteFile(e.host(fmt.Sprintf("d/h%d", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch.reset()
+	for i := 0; i < n; i++ {
+		fd, err := e.open(fmt.Sprintf("d/h%d", i), linux.O_CREAT|linux.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatalf("open existing %d: %v", i, err)
+		}
+		if fd.IsCreated() {
+			t.Errorf("open existing %d reported a create", i)
+		}
+		fd.DecRef(e.ctx)
+	}
+	if got := ch.got("openChildAt") - n; got > 1 {
+		t.Errorf("%d O_CREAT opens of existing files made %d failed creates, want at most 1: %s", n, got, ch.dump())
+	}
+	for i := 0; i < n; i++ {
+		if data, err := os.ReadFile(e.host(fmt.Sprintf("d/h%d", i))); err != nil || string(data) != "x" {
+			t.Errorf("host d/h%d = %q, %v; want unchanged", i, data, err)
+		}
+	}
+	// O_EXCL on an existing uncached name still fails.
+	if err := os.WriteFile(e.host("d/x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := e.open("d/x", linux.O_CREAT|linux.O_EXCL|linux.O_WRONLY, 0o644); !linuxerr.Equals(linuxerr.EEXIST, err) {
+		if fd != nil {
+			fd.DecRef(e.ctx)
+		}
+		t.Errorf("O_EXCL open of existing file = %v, want EEXIST", err)
 	}
 }
 
