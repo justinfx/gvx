@@ -82,3 +82,32 @@ func TestParentStatAfterCreateSeesNewTimes(t *testing.T) {
 		t.Fatalf("parent mtime after create = %d, still the old value", after.Mtime.Sec)
 	}
 }
+
+// TestUnlinkOfStaleEntryLooksUpOnce checks that unlink reuses the host entry
+// that the VFS lookup of a stale name just read, instead of reading it again.
+func TestUnlinkOfStaleEntryLooksUpOnce(t *testing.T) {
+	e, ch, clock := newCountEnv(t)
+	if !e.ws.plainNames() {
+		t.Skip("the volume folds case or keeps name state; unlink keeps its second lookup")
+	}
+	e.mustMkdir("d")
+	const n = 10
+	e.createN("d", 0, n)
+	clock.advance(2 * cacheTTL)
+	// Refresh d so that only the names are stale.
+	e.mustStat("d")
+	ch.reset()
+	for i := 0; i < n; i++ {
+		if err := e.unlink(fmt.Sprintf("d/f%04d", i)); err != nil {
+			t.Fatalf("unlink %d: %v", i, err)
+		}
+	}
+	if got := ch.got("lstatAt"); got != n {
+		t.Errorf("%d unlinks of stale names made %d lstatAt calls, want %d: %s", n, got, n, ch.dump())
+	}
+	for i := 0; i < n; i++ {
+		if _, err := os.Lstat(e.host(fmt.Sprintf("d/f%04d", i))); !os.IsNotExist(err) {
+			t.Errorf("host d/f%04d after unlink: %v, want not exist", i, err)
+		}
+	}
+}
