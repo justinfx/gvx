@@ -196,17 +196,23 @@ func (w *Workspace) createFileLocked(rel string, perm, uid, gid uint32) (*os.Fil
 		return nil, entry{}, err
 	}
 	defer w.releasePin(pin)
-	createPerm := os.FileMode(0o600)
-	want := uint32(0)
-	if w.hostMeta {
-		want = hostCreateMode(perm, false)
-		createPerm = os.FileMode(want & 0o777)
-	}
+	createPerm, want := w.hostCreatePerm(perm)
 	f, err := w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, createPerm)
 	if err != nil {
 		return nil, entry{}, err
 	}
-	return w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid)
+	return w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid, want)
+}
+
+// hostCreatePerm returns the host permission for a new file with the guest
+// mode perm, and in host metadata mode the mode that the file must end with
+// (zero otherwise).
+func (w *Workspace) hostCreatePerm(perm uint32) (os.FileMode, uint32) {
+	if !w.hostMeta {
+		return 0o600, 0
+	}
+	want := hostCreateMode(perm, false)
+	return os.FileMode(want & 0o777), want
 }
 
 // createFirstLocked tries the exclusive host create before any host lookup of
@@ -230,23 +236,24 @@ func (w *Workspace) createFirstLocked(rel string, perm, uid, gid uint32) (f *os.
 		return nil, entry{}, false, nil
 	}
 	defer w.releasePin(pin)
-	f, err = w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	createPerm, want := w.hostCreatePerm(perm)
+	f, err = w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, createPerm)
 	if err != nil {
 		if errors.Is(err, fs.ErrExist) && !w.clutter.candidate(leaf) {
 			return nil, entry{}, true, fs.ErrExist
 		}
 		return nil, entry{}, false, nil
 	}
-	f, e, err = w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid)
+	f, e, err = w.finishCreateLocked(rel, leaf, pin, f, perm, uid, gid, want)
 	return f, e, true, err
 }
 
 // finishCreateLocked records a file that openChildAt just created at leaf in
 // the directory that pin holds. On failure it removes the file. The caller
-// keeps the pin.
+// keeps the pin. want is the final host mode in host metadata mode.
 //
 // Preconditions: w.mu is held for writing.
-func (w *Workspace) finishCreateLocked(rel, leaf string, pin *dirPin, f *os.File, perm, uid, gid uint32) (*os.File, entry, error) {
+func (w *Workspace) finishCreateLocked(rel, leaf string, pin *dirPin, f *os.File, perm, uid, gid, want uint32) (*os.File, entry, error) {
 	info, err := w.host.fstat(f)
 	if err == nil && w.hostMeta {
 		info, err = w.fixHostFileMode(f, pin.h, info, want)
