@@ -71,6 +71,21 @@ func (h *hostRoot) readDir(rel string) ([]hostDirEntry, error) {
 	return readDirFile(dir, rel)
 }
 
+func (h *hostRoot) readDirNames(rel string) ([]string, error) {
+	dir, err := h.openDir(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = dir.Close()
+	}()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("hostfs: read directory %q: %w", rel, err)
+	}
+	return names, nil
+}
+
 func (h *hostRoot) readDirAt(dir hostDirHandle) ([]hostDirEntry, error) {
 	f, err := reopenDir(dir)
 	if err != nil {
@@ -80,6 +95,21 @@ func (h *hostRoot) readDirAt(dir hostDirHandle) ([]hostDirEntry, error) {
 		_ = f.Close()
 	}()
 	return readDirFile(f, ".")
+}
+
+func (h *hostRoot) readDirNamesAt(dir hostDirHandle) ([]string, error) {
+	f, err := reopenDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("hostfs: read directory: %w", err)
+	}
+	return names, nil
 }
 
 // readDirFile lists the open directory f. It takes the type and the inode
@@ -144,7 +174,10 @@ func parseDirents(dirfd int, buf []byte, out []hostDirEntry) ([]hostDirEntry, er
 		}
 		kind, ok := direntKind(rec[direntTypeOffset])
 		if !ok {
-			info, serr := lstatatInfo(dirfd, name)
+			// The type and inode number of a file never change, so the
+			// client attribute cache answers as well as the server, and
+			// an NFSv3 listing does not wait on one round trip per entry.
+			info, serr := direntStat(dirfd, name)
 			if errors.Is(serr, unix.ENOENT) {
 				// The entry vanished after the listing: a concurrent unlink.
 				continue
@@ -159,6 +192,10 @@ func parseDirents(dirfd int, buf []byte, out []hostDirEntry) ([]hostDirEntry, er
 	}
 	return out, nil
 }
+
+// direntStat reads the type of an entry whose record leaves it unknown.
+// Tests replace it to count the calls.
+var direntStat = lstatatCachedInfo
 
 // direntKind maps the d_type field of a directory record. It reports false for
 // DT_UNKNOWN, where only a stat gives the type.
