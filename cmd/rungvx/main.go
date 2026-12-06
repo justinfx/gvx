@@ -22,5 +22,8 @@ import (
 )
 
 func main() {
-	os.Exit(rungvx.Main(os.Args[1:]))
+	stop := startProfile()
+	code := rungvx.Main(os.Args[1:])
+	stop()
+	os.Exit(code)
 }
