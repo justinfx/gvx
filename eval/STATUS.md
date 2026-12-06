@@ -17,7 +17,7 @@ Updated 2026-12-06.
   - phase1b at 63ba52a (KVM, measured): no `.gvx_meta` in host mode (2 in default mode). New dir `2775 user:<group>` via setgid parent (default: `2700`). `install -m 4755` gives host `755` (suid stripped; default: host `600`). chmod 600 reaches the host. chgrp to own group works; to a non-member gid and chown 0 give EPERM; chown to self ok. git status: "dubious ownership" as guest root, ok with `--user=host`. RO probe: `--user=host` reads the group-only file (0:<group> 660), `--user=1234` is denied and prints the warning.
   - Guest-created absolute or escaping links exist on the host but the guest cannot read them without `symlinks=host` (E9, and `python3 -m venv` fails on `bin/python3`). Rerun at 4984a54 with `metadata=host,symlinks=host`: E9 links readable, `python3 -m venv` works. Created modes `664`/`2775` with host umask 022 and 002 (umask fixup works). All E rows as expected; only E10 (teammate-owned file) untested.
 - `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
-- `kvm-auto` (f4307aa, stacked on `kvm-backend`): `--backend=auto` picks KVM on bare-metal Linux with a usable `/dev/kvm`, else systrap. Cross-builds, macOS tests pass; Linux unit tests not yet run on the test host.
+- `kvm-auto` (f4307aa, stacked on `kvm-backend`): `--backend=auto` picks KVM on bare-metal Linux with a usable `/dev/kvm`, else systrap. Cross-builds, macOS tests pass; Linux unit tests pass on the test host (fb88d47a, `/dev/kvm` read+write ok).
 - phase5 at 63ba52a (KVM, NFSv3, medians of 3, ms), `gvx-patched` = `--user=host` + `symlinks=host,metadata=host` on both mounts:
 
   | test | host | gvx | gvx-patched |
@@ -38,7 +38,7 @@ Updated 2026-12-06.
 
 ## Next tasks, in order
 
-1. On the test host: run `go test ./pkg/gvx -run 'KVMAutoEligible|OpenPlatformAuto'` and confirm `rungvx run` without `--backend` reports `kvm`.
+1. On the test host: confirm `rungvx run` without `--backend` reports `kvm`.
 2. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
 3. Squash test-fix commits on feature branches before upstream PRs.
 
