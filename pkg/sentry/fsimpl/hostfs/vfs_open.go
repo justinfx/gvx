@@ -162,7 +162,7 @@ func (fs *filesystem) createChildForOpenLocked(rp *vfs.ResolvingPath, parent *de
 		return nil, nil, false, translateHostError(err)
 	}
 	parent.inode.negDel(name)
-	parent.inode.invalidateMeta()
+	parent.inode.noteChildrenChanged()
 	child := fs.attachChildLocked(parent, name, rel, e, fs.ws.nowNano()+int64(cacheTTL))
 	child.IncRef()
 	return child, f, false, nil

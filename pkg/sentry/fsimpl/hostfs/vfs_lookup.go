@@ -96,6 +96,19 @@ func (fs *filesystem) refreshLocked(d *dentry) error {
 	return nil
 }
 
+// traverseChildLocked is lookupChildLocked for one step of a path walk. A
+// cached directory that is not the last component only needs a valid
+// identity, mode and owner to be walked through, so a guest change of its
+// entries, which leaves its times stale, costs no host call here.
+func (fs *filesystem) traverseChildLocked(rp *vfs.ResolvingPath, parent *dentry, name string) (*dentry, error) {
+	if !rp.Final() {
+		if child := parent.children[name]; child != nil && child.inode.isDir() && child.inode.identityFresh(fs.ws.nowNano()) {
+			return child, nil
+		}
+	}
+	return fs.lookupChildLocked(parent, name)
+}
+
 // stepLocked resolves rp.Component() below d. The Boolean result reports that
 // a symbolic link was followed.
 //
@@ -129,7 +142,7 @@ func (fs *filesystem) stepLocked(ctx context.Context, rp *vfs.ResolvingPath, d *
 	if len(name) > maxFilenameLen {
 		return nil, false, linuxerr.ENAMETOOLONG
 	}
-	child, err := fs.lookupChildLocked(d, name)
+	child, err := fs.traverseChildLocked(rp, d, name)
 	if err != nil {
 		return nil, false, err
 	}

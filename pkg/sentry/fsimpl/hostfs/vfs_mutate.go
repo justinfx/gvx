@@ -83,7 +83,7 @@ func (fs *filesystem) doCreateAt(ctx context.Context, rp *vfs.ResolvingPath, dir
 		return err
 	}
 	parent.inode.negDel(name)
-	parent.inode.invalidateMeta()
+	parent.inode.noteChildrenChanged()
 	ev := linux.IN_CREATE
 	if dir {
 		ev |= linux.IN_ISDIR
@@ -420,7 +420,7 @@ func (fs *filesystem) RmdirAt(ctx context.Context, rp *vfs.ResolvingPath) error 
 		vfsObj.AbortDeleteDentry(&child.vfsd)
 		return translateHostError(err)
 	}
-	parent.inode.invalidateMeta()
+	parent.inode.noteChildrenChanged()
 	parent.inode.negAdd(name, fs.ws.nowNano())
 	for _, c := range child.children {
 		fs.dropLocked(c)
@@ -483,7 +483,7 @@ func (fs *filesystem) UnlinkAt(ctx context.Context, rp *vfs.ResolvingPath) error
 		child.inode.noteUnlinked()
 	}
 	child.inode.invalidateMeta()
-	parent.inode.invalidateMeta()
+	parent.inode.noteChildrenChanged()
 	parent.inode.negAdd(name, fs.ws.nowNano())
 	// Notify before the dentry dies, or the watches would be dropped first.
 	fs.ws.watchNoteInode(child.inode)
