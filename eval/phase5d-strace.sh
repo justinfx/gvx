@@ -119,3 +119,21 @@ for rt in $RUNTIMES; do
   main=$(trace "$rt" walk "$WALK_ROOT" 1)
   report "$rt" walk "$base" "$main"
 done
+
+# DETAIL=1: list the statx calls (arguments, not counts) of a 5-op lstat and
+# unlink in each gvx runtime, to tell a second lookup from an fstat.
+if [ "${DETAIL:-0}" = 1 ]; then
+  for rt in $RUNTIMES; do
+    [ "$rt" = host ] && continue
+    d="$WD/$rt"
+    for mode in create lstat unlink; do
+      out=$(mktemp "$WD/.strace.XXXXXX")
+      mapfile -t cmd < <(run_cmd "$rt")
+      strace -f -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" 5 </dev/null >/dev/null 2>&1
+      echo "=== D $rt $mode: calls naming the files, then fd-only statx count ==="
+      sed -e "s#$d#<d>#g" -e "s#$WD#<wd>#g" "$out" | grep -E 'f00000[0-4]' | sed -E 's/^[0-9]+ +//'
+      echo "fd-only statx: $(grep -c 'AT_EMPTY_PATH' "$out")"
+      rm -f -- "$out"
+    done
+  done
+fi
