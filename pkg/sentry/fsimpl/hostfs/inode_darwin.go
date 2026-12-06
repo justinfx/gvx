@@ -164,11 +164,6 @@ func lstatatInfo(dirfd int, name string) (hostInfo, error) {
 	return statToHostInfo(&st), nil
 }
 
-// lstatatCachedInfo is lstatatInfo: there is no cheaper call here.
-func lstatatCachedInfo(dirfd int, name string) (hostInfo, error) {
-	return lstatatInfo(dirfd, name)
-}
-
 // fstatInfo reads the metadata of the open descriptor fd.
 func fstatInfo(fd int) (hostInfo, error) {
 	var st unix.Stat_t
