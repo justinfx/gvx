@@ -2,6 +2,8 @@
 # Phase 5: NFS performance. Host vs rootless Docker vs gvx (default mode and
 # gvx-patched: --user=host with symlinks=host,metadata=host mounts).
 # RUNTIMES selects a subset, for example RUNTIMES="host gvx gvx-patched".
+# Append -systrap or -kvm to a gvx runtime to force the backend, for example
+# RUNTIMES="host gvx-patched-kvm gvx-patched-systrap".
 #
 # Writes only in a fresh directory under the tmp allocation, mounted at the
 # same realpath in every runtime (gvx cannot follow absolute host symlinks).
@@ -108,18 +110,26 @@ GOBUILD='set -e; h=$(mktemp -d); cd "$h"; printf "package main\nimport \"fmt\"\n
 s=$(date +%s%N); GOCACHE="$h/cache" GOTOOLCHAIN=local GOPROXY=off HOME="$h" '"$GOBIN_NFS"' build -o m m.go
 echo "B	$TAG	go_build_cold	$(( ($(date +%s%N)-s)/1000000 ))	"; ./m >/dev/null; rm -rf "$h"'
 
+# A runtime name ending in -systrap or -kvm runs that gvx case with the
+# backend forced (e.g. gvx-patched-systrap); the later --backend flag wins
+# over the one the rungvx-kvm wrapper adds.
 run_in() {
   local rt=$1; shift
-  local cmd=$1
+  local cmd=$1 be=() tag
+  tag=$rt
+  case $rt in
+    gvx*-systrap) be=(--backend=systrap); rt=${rt%-systrap} ;;
+    gvx*-kvm)     be=(--backend=kvm); rt=${rt%-kvm} ;;
+  esac
   case $rt in
     host)   TAG=host bash -c "$cmd" </dev/null 2>&1 ;;
     docker) docker run --rm --pull=never --network none -e TAG=docker \
               --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,bind-propagation=rslave" \
               -v "$WD:$WD" "$IMAGE" bash -c "$cmd" </dev/null 2>&1 ;;
-    gvx)    "$RUNGVX" run -net=none -e TAG=gvx -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$WD:$WD" \
+    gvx)    "$RUNGVX" run "${be[@]}" -net=none -e TAG="$tag" -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$WD:$WD" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
     gvx-patched)
-            "$RUNGVX" run -net=none --user=host -e TAG=gvx-patched \
+            "$RUNGVX" run "${be[@]}" -net=none --user=host -e TAG="$tag" \
               --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host" \
               --mount "type=bind,src=$WD,dst=$WD,symlinks=host,metadata=host" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
