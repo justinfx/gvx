@@ -284,6 +284,11 @@ func TestSymlinkHostRenameKeepsAbsoluteLinksNative(t *testing.T) {
 	// A directory holding absolute and escaping links can move.
 	mustSymlink(t, hostLinkTarget, e.host("farm/abs"))
 	mustSymlink(t, "../../outside", e.host("farm/up"))
+	// The guest rename of farm/up left a cached negative entry. Refresh the
+	// directory so the guest sees the links recreated behind its back.
+	if got, want := e.readdir("farm"), []string{"abs", "rel", "up"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("readdir farm after host recreate = %v, want %v", got, want)
+	}
 	relBefore := guestReadlink(t, e, "farm/rel")
 	if err := e.rename("farm", "farm2"); err != nil {
 		t.Fatalf("rename farm: %v", err)
