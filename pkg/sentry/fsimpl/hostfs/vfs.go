@@ -390,6 +390,14 @@ func (i *inode) markDataChanged() {
 	i.attrMu.Unlock()
 }
 
+// noteChildrenChanged records that the guest added or removed a name in this
+// directory. The size, link count and times of the host directory changed;
+// its identity, mode and owner did not, so a path walk through it still needs
+// no host call while identityFresh holds.
+func (i *inode) noteChildrenChanged() {
+	i.markDataChanged()
+}
+
 // invalidateMeta marks cur as stale.
 func (i *inode) invalidateMeta() {
 	i.attrMu.Lock()
