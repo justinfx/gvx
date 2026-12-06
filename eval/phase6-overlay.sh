@@ -12,7 +12,8 @@
 # change: a listing digest (name, type, size, mtime, link target) is taken
 # before and after, and no new or .gvx* names may appear.
 #
-# Cases: "meta" adds symlinks=host,perms=host and --user=host; "plain"
+# Cases: "meta" adds symlinks=host,perms=host and --user=host; "scratch"
+# is meta plus scratch (writes allowed where the host would deny); "plain"
 # uses the defaults. With bin/rungvx-upstream: "up" is its overlay syntax
 # (src=DIR, no driver), "up-perms" adds perms=host, --umask host and
 # --user=<uid>:<gid> (upstream may reject perms= on an overlay).
@@ -62,6 +63,7 @@ if [ -n "$F" ]; then
   r overwrite sh -c "echo guest-v2 >\"$F\" && cat \"$F\""
 fi
 r create sh -c "echo new >\"$L/.p6_new\" && cat \"$L/.p6_new\""
+r new_owner sh -c "stat -c '%u:%g %a' \"$L/.p6_new\"; id -u; id -g"
 r remove_link sh -c "rm \"$K\" && { test -L \"$K\" && echo still-there || echo gone; }"
 r count_after sh -c "ls -A \"$L\" | wc -l"'
 
@@ -69,8 +71,9 @@ run_case() { # case lower_label lower_path file link stat
   local cas=$1 label=$2 lower=$3 file=$4 link=$5 st=$6 before after extra=() user=()
   local ovl="type=overlay,src=$lower,dst=$lower,driver=hostfs" bin=$RUNGVX
   case $cas in
-    meta)
+    meta|scratch)
       ovl+=",symlinks=host,perms=host"; user=(--user=host --umask host)
+      [ "$cas" = scratch ] && ovl+=",scratch"
       for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host,perms=host"); done ;;
     plain)
       for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done ;;
@@ -100,7 +103,7 @@ LINK=$(find "$LINKFARM_DIR" -maxdepth 1 -type l -xtype d 2>/dev/null | sort | he
 STATF=$(find "$LINKFARM_DIR" -maxdepth 1 -type f 2>/dev/null | sort | head -1)
 echo "LINKFARM_DIR=$LINKFARM_DIR LINK=${LINK:-none} STATF=${STATF:-none}"
 echo "# R case lower check rc result; H case lower host_unchanged"
-CASES="meta plain"
+CASES="meta scratch plain"
 [ -x "$RUNGVX_UP" ] && CASES+=" up up-perms"
 for cas in $CASES; do
   run_case "$cas" fixture "$FIX" "$FIX/file" "$FIX/abslink" "$FIX/grp"

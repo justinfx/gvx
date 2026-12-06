@@ -116,7 +116,7 @@ Updated 2026-12-07.
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
 3. Find where upstream's fast default-mode stat comes from and whether `perms=host` can get it (biggest remaining metadata win).
 4. Decide the default backend: keep `auto` (KVM) or prefer systrap; KVM wins builds, loses metadata walks.
-5. Decide whether an overlay with a `perms=host` lower should let the guest write into the upper where the host would deny it.
+5. `hostfs-overlay-scratch` (stacked on `hostfs-overlay-lower-opts`): `scratch` overlay option grants guest writes everywhere in the overlay (writes only reach the upper), reads keep host permissions, new files owned by the guest user. Unit tests pass on macOS. Measure with phase6 `scratch` case (new `new_owner` row).
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 

@@ -56,4 +56,4 @@ See eval/STATUS.md for current state, results and next steps. Update it at the e
 5. `hostfs-sweep-names`: list names only in the startup sweeps (NFSv3 left entry types unknown, so each start stat-ed the whole mount root).
 6. `hostfs-unlink-cached`: stacked on `hostfs-create-lookup`; with `perms=host` unlink reads the client attribute cache.
 7. `hostfs-dirent-buffer`: 8 KiB getdents chunks on Linux so the NFS client keeps READDIRPLUS; the first listing of 2000 new files 469 -> about 200 us per entry.
-8. Replaced at v0.34 by the upstream overlay with a host directory lower. Kept on top: `hostfs-overlay-lower-opts` (stacked on `hostfs-absolute-symlinks-v34`): `symlinks=` and `perms=host` on that lower.
+8. Replaced at v0.34 by the upstream overlay with a host directory lower. Kept on top: `hostfs-overlay-lower-opts` (stacked on `hostfs-absolute-symlinks-v34`): `symlinks=` and `perms=host` on that lower. Stacked on it, `hostfs-overlay-scratch`: `scratch` grants guest writes anywhere in the overlay while reads keep the lower's permissions.
