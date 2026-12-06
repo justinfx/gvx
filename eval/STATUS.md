@@ -81,12 +81,13 @@ Updated 2026-12-06.
 
 - Cold scandir found (measured, phase5h perf context-switch stacks, N=2000): the first listing after create makes one GETATTR round trip per entry from the statx in `parseDirents`. Host-wide NFSv3 counters (phase5d NFSSTAT): host lists with 20 READDIRPLUS and 134 GETATTR; gvx-patched with 1 READDIRPLUS + 19 READDIR and 3003 GETATTR. The 64 KiB getdents buffer read the whole directory in one call, so the NFS client saw no lookups between reads and dropped READDIRPLUS (mechanism: inference). phase5c mountstats missed these RPCs; trust /proc/net/rpc/nfs and perf stacks instead.
 - `hostfs-dirent-buffer`: 8 KiB getdents chunks on Linux, 64 KiB kept on macOS. Cold patched scandir 469 -> 187 to 228 us per entry, GETATTR 3003 -> about 1250, warm unchanged at about 40 (measured; buffer sweep 64/32/8/4/2 KiB: 469/277/187/182/274). Host: 36 cold, 6 warm.
+- `AT_STATX_DONT_SYNC` in `parseDirents` (17573451, retested at 35587b93) makes the cold listing worse (measured): READDIRPLUS drops to 2, GETATTR 3053, 508 us per entry. Cached stats do not count as entry lookups for the NFS client, so it stops using READDIRPLUS, and the guest's lstat then pays the GETATTR (inference). Reverted; do not retry.
 - Ruled out for the cold cost (measured): dirty writeback (sync), sandbox start (WARMUP), the tool mount (NO_TOOL), the startup sweep (SUBDIR). A host scandir pass clears it.
 - Eval tools: `GVX_PROFILE` in cmd/rungvx (eval only); phase5d switches TRACE_FIRST, STRACE_WALL, SYNC_BEFORE, WARMUP, NO_TOOL, HOST_PASS, SUBDIR, NFSSTAT; phase5g wchan sampler; phase5h perf stacks (needs perf_event_paranoid <= 1).
 
 ## Next tasks, in order
 
-1. Optional: pass DT_UNKNOWN entries through to the guest instead of stat-ing them in `parseDirents`; the guest's own lstats would then drive READDIRPLUS as on the host (cold patched scandir still about 5x warm, about 1250 GETATTR per 2000 entries).
+1. Parked: the rest of the cold scandir cost (about 5x warm, about 1250 GETATTR per 2000 new entries). Passing DT_UNKNOWN through to the guest is unlikely to help: gvx reads the host directory ahead of the guest's lstats, so the NFS client sees the same pattern (inference).
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
 3. `hostfs-overlay-lower`.
 
