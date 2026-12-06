@@ -120,21 +120,22 @@ for rt in $RUNTIMES; do
   report "$rt" walk "$base" "$main"
 done
 
-# DETAIL=1: list the statx calls (arguments, not counts) of a 5-op lstat and
-# unlink in each gvx runtime, to tell a second lookup from an fstat.
+# DETAIL=1: group the statx/openat2/unlinkat calls of a DETAIL_N-op create,
+# lstat and unlink in each gvx runtime by fd, name pattern and flags, so a
+# per-op call shows up as a count near DETAIL_N.
 if [ "${DETAIL:-0}" = 1 ]; then
+  dn=${DETAIL_N:-2000}
   for rt in $RUNTIMES; do
     [ "$rt" = host ] && continue
     d="$WD/$rt"
     for mode in create lstat unlink; do
       out=$(mktemp "$WD/.strace.XXXXXX")
       mapfile -t cmd < <(run_cmd "$rt")
-      strace -f ${STACKS:+-k} -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" 5 </dev/null >/dev/null 2>&1
-      echo "=== D $rt $mode: calls naming the files, then fd-only statx count ==="
-      sed -e "s#$d#<d>#g" -e "s#$WD#<wd>#g" "$out" | grep -E 'f00000[0-4]' | sed -E 's/^[0-9]+ +//'
-      echo "fd-only statx: $(grep -c 'AT_EMPTY_PATH' "$out")"
-      echo "--- last 3 fd-only statx (with stacks when STACKS=1) ---"
-      awk '/^[0-9]+ / { p = /statx\(/ && /AT_EMPTY_PATH/ } p' "$out" | sed -E 's/^[0-9]+ +//; s/\{stx_mask.*/.../' | tail -60
+      strace -f -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$dn" </dev/null >/dev/null 2>&1
+      echo "=== D $rt $mode n=$dn: count call(fd, name, flags) = result ==="
+      sed -E -e "s#$d#<d>#g" -e "s#$WD#<wd>#g" -e 's/^[0-9]+ +//' -e 's/f[0-9]{6}/fN/g' \
+        -e 's/\{stx_mask.*\) = /{...}) = /; s/0x[0-9a-f]+/ADDR/g; s/= [0-9]+$/= OK/' "$out" |
+        grep -E '^(statx|newfstatat|openat2|unlinkat)\(' | sort | uniq -c | sort -rn | head -15
       rm -f -- "$out"
     done
   done
