@@ -495,6 +495,10 @@ func (h *hostRoot) lstatAt(dir hostDirHandle, name string) (hostInfo, error) {
 	return lstatIn(windows.Handle(dir), name, name)
 }
 
+func (h *hostRoot) lstatAtCached(dir hostDirHandle, name string) (hostInfo, error) {
+	return h.lstatAt(dir, name)
+}
+
 func (h *hostRoot) openChildAt(dir hostDirHandle, name string, flags int, perm os.FileMode) (*os.File, error) {
 	req, err := newOpenRequest(name, flags, perm)
 	if err != nil {
@@ -785,6 +789,10 @@ func withFileHandle(f *os.File, fn func(handle windows.Handle) error) error {
 		return err
 	}
 	return callErr
+}
+
+func (h *hostRoot) fstatCreated(f *os.File) (hostInfo, error) {
+	return h.fstat(f)
 }
 
 func (h *hostRoot) fstat(f *os.File) (hostInfo, error) {

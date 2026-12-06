@@ -46,6 +46,11 @@ type hostBackend interface {
 	openDir(rel string) (*os.File, error)
 	lstat(rel string) (hostInfo, error)
 	fstat(f *os.File) (hostInfo, error)
+	// fstatCreated reads the metadata of a file that this process has just
+	// created through f. It may answer from the attributes that the create
+	// left in the client cache instead of asking the server again, which saves
+	// an NFS GETATTR per create.
+	fstatCreated(f *os.File) (hostInfo, error)
 	mkdir(rel string) error
 	unlink(rel string) error
 	rmdir(rel string) error
@@ -77,6 +82,10 @@ type hostBackend interface {
 	fstatDir(dir hostDirHandle) (hostInfo, error)
 	// lstatAt is lstat for name inside dir.
 	lstatAt(dir hostDirHandle, name string) (hostInfo, error)
+	// lstatAtCached is lstatAt that may answer from the attributes in the
+	// client cache of a network file system instead of asking the server.
+	// The result can be a few seconds old.
+	lstatAtCached(dir hostDirHandle, name string) (hostInfo, error)
 	// openChildAt is open for name inside dir.
 	openChildAt(dir hostDirHandle, name string, flags int, perm os.FileMode) (*os.File, error)
 	// mkdirAt, unlinkAt, rmdirAt, renameAt, linkAt, symlinkAt, readlinkAt, and
