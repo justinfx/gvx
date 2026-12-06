@@ -23,6 +23,7 @@
 # MODES picks the modes (default: create list scandir lstat unlink walk).
 # SYNC_BEFORE=1 runs sync between create and the listing modes.
 # WARMUP=1 runs the runtime once with an empty loop between them.
+# HOST_PASS=1 runs one host python scandir between them (H row).
 #
 # For walk, N is the number of entries visited (counted in the guest).
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -152,6 +153,13 @@ for rt in $RUNTIMES; do
   # SYNC_BEFORE=1 flushes dirty host pages before the listing modes, to test
   # whether the first stat of each file waits on writeback.
   [ "${SYNC_BEFORE:-0}" = 1 ] && sync
+  # HOST_PASS=1 runs the scandir loop once with host python over the files
+  # the runtime created, and prints its cost: does a host pass clear the cold
+  # cost, and do the host stats pay it themselves?
+  if [ "${HOST_PASS:-0}" = 1 ]; then
+    hp=$(python3 -c "$LOOP" scandir "$d" "$N" | awk '$1 == "ops" { n = $2 } $1 == "wall_us" { w = $2 } END { if (n) printf "%.1f", w / n }')
+    printf 'H\t%s\thost_pass=%s\n' "$rt" "$hp"
+  fi
   # WARMUP=1 starts the runtime once with an empty loop before the listing
   # modes, so the cold run no longer follows create directly.
   if [ "${WARMUP:-0}" = 1 ]; then
