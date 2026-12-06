@@ -454,7 +454,7 @@ func mapControlErr(err error) error {
 	switch {
 	case errors.Is(err, ErrCheckpointExecActive):
 		return control.NewError(control.CodeExecActive, err.Error())
-	case errors.Is(err, ErrCheckpointEphemeralVolume), errors.Is(err, ErrCheckpointExtensionUnsupported):
+	case errors.Is(err, ErrCheckpointEphemeralVolume), errors.Is(err, ErrCheckpointHostOverlay), errors.Is(err, ErrCheckpointExtensionUnsupported):
 		return control.NewError(control.CodeUnsupported, err.Error())
 	case errors.Is(err, ErrSandboxClosing):
 		return control.NewError(control.CodeSandboxExiting, err.Error())

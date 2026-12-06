@@ -47,8 +47,11 @@ const (
 	// MountTmpfs mounts a memory-backed tmpfs.
 	MountTmpfs MountKind = "tmpfs"
 	// MountOverlay mounts a copy-on-write overlay filesystem over an immutable
-	// read-only ext4lite base volume with either a persistent ext4lite upper
-	// volume or an ephemeral tmpfs upper layer.
+	// read-only base with either a persistent ext4lite upper volume or an
+	// ephemeral tmpfs upper layer. The base is an ext4lite volume, or with
+	// Driver DriverHostfs a host directory (HostPath) opened read only through
+	// hostfs. Guest writes go to the upper layer and never reach the host
+	// directory.
 	MountOverlay MountKind = "overlay"
 	// MountRPCFS identifies a client-served rpcfs proxy mount recorded in a
 	// checkpoint manifest.
@@ -189,7 +192,8 @@ type Mount struct {
 	Kind MountKind
 
 	// HostPath is the host directory or the host regular file of a bind
-	// mount. A relative path is relative to the working directory of the host
+	// mount, or the host directory of the read-only lower layer of a
+	// MountOverlay mount with Driver DriverHostfs. A relative path is relative to the working directory of the host
 	// process. A file mount exposes only that file: the guest mount point is
 	// an empty regular file, and the parent directory and the sibling files
 	// stay out of reach of the guest.
@@ -509,7 +513,7 @@ func ParseMount(spec string) (Mount, error) {
 	default:
 		return Mount{}, fmt.Errorf("gvx: invalid mount %q: unsupported driver %q (use ext4lite or hostfs)", spec, driver)
 	}
-	if driver != "" && kind != MountVolume && !(kind == MountOverlay && MountDriver(driver) == DriverExt4lite) {
+	if driver != "" && kind != MountVolume && kind != MountOverlay {
 		return Mount{}, fmt.Errorf("gvx: invalid mount %q: driver=%s is unsupported for type=%s", spec, driver, kind)
 	}
 	if hasUpper && kind != MountOverlay {
@@ -530,6 +534,10 @@ func ParseMount(spec string) (Mount, error) {
 		case MountVolume:
 			if ephemeral || hasVolSize || (driver != "" && MountDriver(driver) != DriverHostfs) {
 				return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks applies to directory bind mounts and hostfs volumes only", spec)
+			}
+		case MountOverlay:
+			if MountDriver(driver) != DriverHostfs {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks needs driver=hostfs for type=overlay", spec)
 			}
 		default:
 			return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks applies to directory bind mounts and hostfs volumes only", spec)
@@ -594,7 +602,12 @@ func ParseMount(spec string) (Mount, error) {
 		if src == "" {
 			return Mount{}, fmt.Errorf("gvx: invalid mount %q: src is required for type=overlay", spec)
 		}
-		if isHostPathSource(src) {
+		if m.Driver == DriverHostfs {
+			if !isHostPathSource(src) {
+				return Mount{}, fmt.Errorf("gvx: invalid mount %q: driver=hostfs needs a host directory path as src for type=overlay", spec)
+			}
+			m.HostPath = src
+		} else if isHostPathSource(src) {
 			if strings.HasSuffix(src, "/") || strings.HasSuffix(src, `\`) {
 				return Mount{}, fmt.Errorf("gvx: invalid mount %q: lower image path %q must name a file", spec, src)
 			}
@@ -803,6 +816,9 @@ func (c *Config) validateMounts() error {
 		if hasCheckpointDir && m.Ephemeral {
 			return fmt.Errorf("%w: mount %d (%s): CheckpointDir cannot be combined with an ephemeral ext4lite volume: %w", ErrInvalidConfig, i, m.GuestPath, ErrCheckpointEphemeralVolume)
 		}
+		if hasCheckpointDir && m.Kind == MountOverlay && m.HostPath != "" {
+			return fmt.Errorf("%w: mount %d (%s): CheckpointDir cannot be combined with an overlay over a host directory: %w", ErrInvalidConfig, i, m.GuestPath, ErrCheckpointHostOverlay)
+		}
 		if _, dup := guestPaths[m.GuestPath]; dup {
 			if m.GuestPath == workspaceGuestPath && c.WorkspacePath != "" {
 				return fmt.Errorf("%w: mount %d at %s conflicts with WorkspacePath", ErrInvalidConfig, i, m.GuestPath)
@@ -948,6 +964,20 @@ func (c *Config) validateVolumeConflicts(rootImg string) error {
 				}
 			}
 		case MountOverlay:
+			if m.HostPath != "" {
+				// A host directory lower layer; only an upper volume to check.
+				if m.hasOverlayUpper() {
+					upperMount := m.overlayUpperMount()
+					upperImg, err := c.volumeImagePathWithMigrate(upperMount, false)
+					if err != nil {
+						continue
+					}
+					if err := checkRW(upperImg, upperMount.volumeLabel()); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			lowerImg, err := c.volumeImagePathWithMigrate(m, false)
 			if err != nil {
 				continue
@@ -1039,6 +1069,10 @@ func (m Mount) validate() error {
 			if m.Ephemeral || m.ImagePath != "" || (m.Driver != "" && m.Driver != DriverHostfs) {
 				return errors.New("SymlinkMode applies to directory bind mounts and hostfs volumes only")
 			}
+		case MountOverlay:
+			if m.Driver != DriverHostfs {
+				return errors.New("SymlinkMode applies to an overlay mount only with Driver hostfs")
+			}
 		default:
 			return errors.New("SymlinkMode applies to directory bind mounts and hostfs volumes only")
 		}
@@ -1060,7 +1094,7 @@ func (m Mount) validate() error {
 	if m.hasOverlayUpper() && m.Kind != MountOverlay {
 		return errors.New("UpperVolumeName and UpperImagePath apply to overlay mounts only")
 	}
-	if m.Driver != "" && m.Kind != MountVolume && !(m.Kind == MountOverlay && m.Driver == DriverExt4lite) {
+	if m.Driver != "" && m.Kind != MountVolume && m.Kind != MountOverlay {
 		return errors.New("Driver applies to volume mounts only")
 	}
 	switch m.Kind {
@@ -1094,10 +1128,24 @@ func (m Mount) validate() error {
 			return fmt.Errorf("unsupported volume driver %q (use ext4lite or hostfs)", m.Driver)
 		}
 	case MountOverlay:
-		if m.HostPath != "" {
-			return errors.New("an overlay mount takes no HostPath")
+		switch m.Driver {
+		case "", DriverExt4lite:
+			if m.HostPath != "" {
+				return errors.New("an overlay mount takes HostPath only with Driver hostfs")
+			}
+		case DriverHostfs:
+			if m.HostPath == "" {
+				return errors.New("an overlay mount with Driver hostfs needs HostPath, the host directory of its lower layer")
+			}
+			if m.VolumeName != "" || m.ImagePath != "" {
+				return errors.New("an overlay mount with Driver hostfs takes HostPath, not VolumeName or ImagePath")
+			}
+		default:
+			return fmt.Errorf("unsupported overlay driver %q (use ext4lite or hostfs)", m.Driver)
 		}
-		if m.ImagePath != "" {
+		if m.HostPath != "" {
+			// The lower layer is a host directory; no lower volume to check.
+		} else if m.ImagePath != "" {
 			if m.VolumeName != "" {
 				return errors.New("an overlay mount takes VolumeName or ImagePath for lower base, not both")
 			}
@@ -1307,7 +1355,7 @@ func (c Config) hasHostDirs() bool {
 	for _, m := range c.Mounts {
 		switch {
 		case m.Kind == MountTmpfs:
-		case m.Kind == MountOverlay:
+		case m.Kind == MountOverlay && m.HostPath == "":
 		case m.Kind == MountVolume && m.Driver != DriverHostfs:
 		default:
 			return true
@@ -1667,6 +1715,36 @@ func (s *Sandbox) openMountsWithMode(forRestore bool) error {
 		switch {
 		case m.Kind == MountTmpfs:
 			sm.backingReadOnly = false
+		case m.Kind == MountOverlay && m.HostPath != "":
+			if forRestore {
+				return fmt.Errorf("gvx: overlay over a host directory at %s cannot be restored: %w", m.GuestPath, ErrCheckpointHostOverlay)
+			}
+			sm.backingReadOnly = m.ReadOnly
+			if m.hasOverlayUpper() {
+				upperVol, _, err := openRW(m.overlayUpperMount())
+				if err != nil {
+					return err
+				}
+				s.volumes = append(s.volumes, upperVol)
+				sm.upperVolume = upperVol
+			}
+			hostPath, isFile, err := s.prepareHostPath(Mount{Kind: MountBind, HostPath: m.HostPath})
+			if err != nil {
+				return err
+			}
+			if isFile {
+				return fmt.Errorf("gvx: overlay lower %q of %s is a file: it must be a directory: %w", hostPath, m.GuestPath, ErrInvalidConfig)
+			}
+			ws, err := hostfs.OpenWorkspaceWithOptions(hostPath, hostfs.OpenOptions{
+				ReadOnly:    true,
+				SymlinkMode: hostfsSymlinkMode(m.SymlinkMode),
+			})
+			if err != nil {
+				return fmt.Errorf("gvx: open overlay lower of %s from %q: %w", m.GuestPath, hostPath, err)
+			}
+			s.workspaces = append(s.workspaces, ws)
+			sm.hostPath = hostPath
+			sm.workspace = ws
 		case m.Kind == MountOverlay:
 			sm.backingReadOnly = m.ReadOnly
 			lowerImg, err := s.cfg.volumeImagePath(m)
@@ -1851,6 +1929,9 @@ func (m Mount) volumeLabel() string {
 	if m.ImagePath != "" {
 		return fmt.Sprintf("image %q", m.ImagePath)
 	}
+	if m.Kind == MountOverlay && m.HostPath != "" {
+		return fmt.Sprintf("host directory %q", m.HostPath)
+	}
 	return fmt.Sprintf("%q", m.VolumeName)
 }
 
@@ -1985,8 +2066,10 @@ func (s *Sandbox) hostMounts() []hostlockdown.HostMount {
 	var list []hostlockdown.HostMount
 	var metaIndices []int
 	for _, m := range s.mounts {
-		if m.Kind != MountTmpfs && m.Kind != MountOverlay && m.volume == nil {
-			list = append(list, hostlockdown.HostMount{Path: m.hostPath, ReadOnly: m.ReadOnly, File: m.hostFile})
+		if m.hostBacked() {
+			// An overlay reads its host directory lower layer only.
+			ro := m.ReadOnly || m.Kind == MountOverlay
+			list = append(list, hostlockdown.HostMount{Path: m.hostPath, ReadOnly: ro, File: m.hostFile})
 			if m.workspace != nil {
 				if metaDir := m.workspace.MetaDir(); metaDir != "" {
 					matched := false
@@ -2013,11 +2096,20 @@ func (s *Sandbox) hostMounts() []hostlockdown.HostMount {
 	return list
 }
 
+// hostBacked reports whether m reads a host directory or file through hostfs:
+// a bind mount, a hostfs volume, or an overlay over a host directory.
+func (m sandboxMount) hostBacked() bool {
+	if m.Kind == MountOverlay {
+		return m.workspace != nil
+	}
+	return m.Kind != MountTmpfs && m.volume == nil
+}
+
 // usesHostDirs reports whether a mount opened a host directory or file. Only
 // then does the Linux seccomp filter need the host filesystem rules.
 func (s *Sandbox) usesHostDirs() bool {
 	for _, m := range s.mounts {
-		if m.Kind != MountTmpfs && m.Kind != MountOverlay && m.volume == nil {
+		if m.hostBacked() {
 			return true
 		}
 	}
