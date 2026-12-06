@@ -22,6 +22,7 @@
 # spends asleep in the kernel counts too; the default is CPU time.
 # MODES picks the modes (default: create list scandir lstat unlink walk).
 # SYNC_BEFORE=1 runs sync between create and the listing modes.
+# WARMUP=1 runs the runtime once with an empty loop between them.
 #
 # For walk, N is the number of entries visited (counted in the guest).
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -148,6 +149,12 @@ for rt in $RUNTIMES; do
   # SYNC_BEFORE=1 flushes dirty host pages before the listing modes, to test
   # whether the first stat of each file waits on writeback.
   [ "${SYNC_BEFORE:-0}" = 1 ] && sync
+  # WARMUP=1 starts the runtime once with an empty loop before the listing
+  # modes, so the cold run no longer follows create directly.
+  if [ "${WARMUP:-0}" = 1 ]; then
+    mapfile -t wcmd < <(run_cmd "$rt")
+    "${wcmd[@]}" -c "$LOOP" scandir "$d" 0 </dev/null >/dev/null 2>&1
+  fi
   for m in list scandir lstat; do
     has "$m" || continue
     # TRACE_FIRST=1 traces the cold run instead of the second one.
