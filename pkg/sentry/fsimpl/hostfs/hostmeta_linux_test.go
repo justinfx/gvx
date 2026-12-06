@@ -17,7 +17,10 @@
 package hostfs
 
 import (
+	"bytes"
+	goContext "context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,9 +31,13 @@ import (
 
 	"z.gfire.dev/gvx/internal/xsys/unix"
 	"z.gfire.dev/gvx/pkg/abi/linux"
+	gvcontext "z.gfire.dev/gvx/pkg/context"
 	"z.gfire.dev/gvx/pkg/errors/linuxerr"
+	"z.gfire.dev/gvx/pkg/fspath"
+	"z.gfire.dev/gvx/pkg/sentry/checkpoint"
 	"z.gfire.dev/gvx/pkg/sentry/kernel/auth"
 	"z.gfire.dev/gvx/pkg/sentry/vfs"
+	"z.gfire.dev/gvx/pkg/state"
 )
 
 // openLogHost records the names that the workspace opens through a pinned
@@ -931,5 +938,105 @@ func TestHostMetaHardLinkSharesMode(t *testing.T) {
 	}
 	if n := e.ws.meta.size(); n != 0 {
 		t.Errorf("metadata table holds %d records, want 0", n)
+	}
+}
+
+// saveRestoreHostMeta saves a host metadata workspace that holds a FIFO and
+// restores it into a workspace opened with restoreMeta. It returns the
+// restored environment and the error of CompleteRestore.
+func saveRestoreHostMeta(t *testing.T, restoreMeta MetadataMode) (*checkpointBundle, vfs.VirtualDentry, gvcontext.Context, error) {
+	t.Helper()
+	dir := resolvedTempDir(t)
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := OpenWorkspaceWithOptions(dir, OpenOptions{Metadata: MetadataHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseCtx := gvcontext.Background()
+	creds := auth.NewRootCredentials(auth.NewRootUserNamespace())
+	vfsObj := &vfs.VirtualFilesystem{}
+	if err := vfsObj.Init(baseCtx); err != nil {
+		t.Fatal(err)
+	}
+	vfsObj.MustRegisterFilesystemType(Name, FilesystemType{}, &vfs.RegisterFilesystemTypeOptions{AllowUserMount: true})
+	mountID := checkpoint.ResourceID{ContainerName: "sandbox-hostmeta", Path: "/w"}
+	mntns, err := vfsObj.NewMountNamespace(baseCtx, creds, "", Name, &vfs.MountOptions{
+		GetFilesystemOptions: vfs.GetFilesystemOptions{
+			InternalData: InternalFilesystemOptions{Workspace: ws, UniqueID: mountID},
+		},
+	}, testNSFS{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := mntns.Root(baseCtx)
+	ctx := cookieContext{vfs.WithMountNamespace(baseCtx, mntns)}
+	pop := func(p string) *vfs.PathOperation {
+		return &vfs.PathOperation{Root: root, Start: root, Path: fspath.Parse(p)}
+	}
+	if err := vfsObj.MknodAt(ctx, creds, pop("p"), &vfs.MknodOptions{Mode: linux.S_IFIFO | 0o660}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfsObj.StatAt(ctx, creds, pop("p"), &vfs.StatOptions{Mask: linux.STATX_BASIC_STATS}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vfsObj.PrepareSave(ctx, vfs.PrepareSaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := state.Save(goContext.Background(), &buf, &checkpointBundle{vfsObj: vfsObj, mntns: mntns, root: root}); err != nil {
+		t.Fatal(err)
+	}
+	root.DecRef(ctx)
+	mntns.DecRef(baseCtx)
+	vfsObj.Release(baseCtx)
+	if err := ws.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restoredWS, err := OpenWorkspaceWithOptions(dir, OpenOptions{Metadata: restoreMeta, RestoreMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restoredWS.Close() })
+	var restored checkpointBundle
+	if _, err := state.Load(WithRestoreWorkspace(goContext.Background(), mountID, restoredWS), bytes.NewReader(buf.Bytes()), &restored); err != nil {
+		t.Fatal(err)
+	}
+	restoreBase := WithRestoreWorkspaceContext(gvcontext.Background(), mountID, restoredWS)
+	restoreCtx := cookieContext{vfs.WithMountNamespace(restoreBase, restored.mntns)}
+	err = restored.vfsObj.CompleteRestore(restoreCtx, &vfs.CompleteRestoreOptions{})
+	t.Cleanup(func() {
+		restored.root.DecRef(restoreCtx)
+		restored.mntns.DecRef(restoreBase)
+		restored.vfsObj.Release(restoreBase)
+	})
+	return &restored, restored.root, restoreCtx, err
+}
+
+func TestHostMetaSaveRestoreSpecial(t *testing.T) {
+	restored, root, ctx, err := saveRestoreHostMeta(t, MetadataHost)
+	if err != nil {
+		t.Fatalf("CompleteRestore: %v", err)
+	}
+	creds := auth.NewRootCredentials(auth.NewRootUserNamespace())
+	st, err := restored.vfsObj.StatAt(ctx, creds, &vfs.PathOperation{Root: root, Start: root, Path: fspath.Parse("p")}, &vfs.StatOptions{Mask: linux.STATX_BASIC_STATS})
+	if err != nil {
+		t.Fatalf("stat after restore: %v", err)
+	}
+	if st.Mode&linux.S_IFMT != linux.S_IFIFO || st.Mode&0o7777 != 0o660 {
+		t.Errorf("mode after restore = %o, want a FIFO with 660", st.Mode)
+	}
+}
+
+func TestHostMetaSaveRestoreModeMismatch(t *testing.T) {
+	_, _, _, err := saveRestoreHostMeta(t, MetadataVirtual)
+	if err == nil || !strings.Contains(err.Error(), "metadata mode mismatch") {
+		t.Fatalf("CompleteRestore = %v, want a metadata mode mismatch error", err)
+	}
+	var corrupt vfs.ErrCorruption
+	if !errors.As(err, &corrupt) {
+		t.Errorf("error %T is not vfs.ErrCorruption", err)
 	}
 }

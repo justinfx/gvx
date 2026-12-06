@@ -386,3 +386,24 @@ func (w *Workspace) setAttrHandle(ino *inode, mode, uid, gid *uint32, h *hostHan
 	a.Ctime = info.ctime.UnixNano()
 	return nil
 }
+
+// reseedSpecial records again the socket or FIFO placeholder at rel, which a
+// restored inode names with the saved attribute attr. Host metadata mode keeps
+// these records in memory only, so a new process has none. The placeholder must
+// still be an empty regular file.
+func (w *Workspace) reseedSpecial(rel string, attr POSIXAttr) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	e, err := w.lookupLocked(rel)
+	if err != nil {
+		return err
+	}
+	if e.virtual || e.info.kind != hostKindRegular || e.info.size != 0 {
+		return fmt.Errorf("%q is not an empty placeholder file: %w", rel, fs.ErrInvalid)
+	}
+	w.putRec(e.key, POSIXAttr{
+		Mode: specialFileType(attr.Mode) | e.info.perm&0o7777,
+		Rdev: attr.Rdev,
+	}, rel)
+	return nil
+}

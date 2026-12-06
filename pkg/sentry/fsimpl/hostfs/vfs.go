@@ -91,6 +91,7 @@ func (fsType FilesystemType) GetFilesystem(ctx context.Context, vfsObj *vfs.Virt
 		devMinor:   devMinor,
 		uniqueID:   uniqueID,
 		singleFile: ws.SingleFile(),
+		hostMeta:   ws.HostMetadata(),
 		inodes:     make(map[hostID]*inode),
 		liveInodes: make(map[*inode]struct{}),
 		pruneAt:    pruneThreshold,
@@ -129,6 +130,7 @@ type filesystem struct {
 	devMinor         uint32
 	uniqueID         checkpoint.ResourceID
 	singleFile       bool
+	hostMeta         bool
 	preserveSavedTmp bool `state:"nosave"`
 
 	// mu protects the dentry tree, dentry names and paths, the inode map, and

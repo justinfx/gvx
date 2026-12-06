@@ -458,6 +458,9 @@ func (fs *filesystem) CompleteRestore(ctx context.Context, _ vfs.CompleteRestore
 	if ws.SingleFile() != fs.singleFile {
 		return vfs.ErrCorruption{Err: fmt.Errorf("hostfs: single-file mode mismatch for workspace %v", fs.uniqueID)}
 	}
+	if ws.HostMetadata() != fs.hostMeta {
+		return vfs.ErrCorruption{Err: fmt.Errorf("hostfs: metadata mode mismatch for workspace %v", fs.uniqueID)}
+	}
 	fs.ws = ws
 	fs.ownsWS = false
 
@@ -515,6 +518,19 @@ func (fs *filesystem) CompleteRestore(ctx context.Context, _ vfs.CompleteRestore
 		}
 	}
 	fs.mu.Unlock()
+
+	if ws.HostMetadata() {
+		// The table of sockets and FIFOs lived in the memory of the old
+		// process. Rebuild it from the saved inodes before the lookups below.
+		for _, ino := range inodes {
+			if ino.kind != hostKindSpecial || ino.unlinked.Load() || ino.savedRel == "" {
+				continue
+			}
+			if err := ws.reseedSpecial(ino.savedRel, ino.snapshot().attr); err != nil {
+				return vfs.ErrCorruption{Err: fmt.Errorf("hostfs: restore placeholder %q: %w", ino.savedRel, err)}
+			}
+		}
+	}
 
 	refreshedInodes := make(map[hostID]*inode, len(inodes))
 	for _, ino := range inodes {
