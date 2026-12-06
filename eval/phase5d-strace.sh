@@ -24,6 +24,7 @@
 # SYNC_BEFORE=1 runs sync between create and the listing modes.
 # WARMUP=1 runs the runtime once with an empty loop between them.
 # HOST_PASS=1 runs one host python scandir between them (H row).
+# SUBDIR=1 lists a subdirectory of the mount instead of its root.
 #
 # For walk, N is the number of entries visited (counted in the guest).
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -146,9 +147,13 @@ MODES=${MODES:-create list scandir lstat unlink walk}
 has() { [[ " $MODES " == *" $1 "* ]]; }
 for rt in $RUNTIMES; do
   d="$WD/$rt"; mkdir "$d"
-  base=$(trace "$rt" create "$d" 0)
+  # SUBDIR=1 runs the loops in $d/sub, so the mount root holds one entry and
+  # the startup sweep does not read the listed directory.
+  ld=$d
+  [ "${SUBDIR:-0}" = 1 ] && { ld=$d/sub; mkdir "$ld"; }
+  base=$(trace "$rt" create "$ld" 0)
   # The other modes need the files, so create always runs.
-  main=$(trace "$rt" create "$d" "$N")
+  main=$(trace "$rt" create "$ld" "$N")
   has create && report "$rt" create "$base" "$main"
   # SYNC_BEFORE=1 flushes dirty host pages before the listing modes, to test
   # whether the first stat of each file waits on writeback.
@@ -157,34 +162,34 @@ for rt in $RUNTIMES; do
   # the runtime created, and prints its cost: does a host pass clear the cold
   # cost, and do the host stats pay it themselves?
   if [ "${HOST_PASS:-0}" = 1 ]; then
-    hp=$(python3 -c "$LOOP" scandir "$d" "$N" | awk '$1 == "ops" { n = $2 } $1 == "wall_us" { w = $2 } END { if (n) printf "%.1f", w / n }')
+    hp=$(python3 -c "$LOOP" scandir "$ld" "$N" | awk '$1 == "ops" { n = $2 } $1 == "wall_us" { w = $2 } END { if (n) printf "%.1f", w / n }')
     printf 'H\t%s\thost_pass=%s\n' "$rt" "$hp"
   fi
   # WARMUP=1 starts the runtime once with an empty loop before the listing
   # modes, so the cold run no longer follows create directly.
   if [ "${WARMUP:-0}" = 1 ]; then
     mapfile -t wcmd < <(run_cmd "$rt")
-    "${wcmd[@]}" -c "$LOOP" scandir "$d" 0 </dev/null >/dev/null 2>&1
+    "${wcmd[@]}" -c "$LOOP" scandir "$ld" 0 </dev/null >/dev/null 2>&1
   fi
   for m in list scandir lstat; do
     has "$m" || continue
     # TRACE_FIRST=1 traces the cold run instead of the second one.
     if [ "${TRACE_FIRST:-0}" = 1 ]; then
-      main=$(trace "$rt" "$m" "$d" "$N")
-      plain=$(untraced "$rt" "$m" "$d" "$N")
+      main=$(trace "$rt" "$m" "$ld" "$N")
+      plain=$(untraced "$rt" "$m" "$ld" "$N")
     else
-      plain=$(untraced "$rt" "$m" "$d" "$N")
-      main=$(trace "$rt" "$m" "$d" "$N")
+      plain=$(untraced "$rt" "$m" "$ld" "$N")
+      main=$(trace "$rt" "$m" "$ld" "$N")
     fi
     report "$rt" "$m" "$base" "$main" "$plain"
     # A second untraced run after the traced one: the first pays for state
     # the earlier runs left cold, the second shows the warm cost.
-    again=$(untraced "$rt" "$m" "$d" "$N")
+    again=$(untraced "$rt" "$m" "$ld" "$N")
     awk -v rt="$rt" -v m="$m" -v a="$plain" -v b="$again" -v n="$N" \
       'BEGIN { printf "W\t%s\t%s\tfirst=%.1f\tagain=%.1f\n", rt, m, a / n, b / n }'
   done
   if has unlink; then
-    main=$(trace "$rt" unlink "$d" "$N")
+    main=$(trace "$rt" unlink "$ld" "$N")
     report "$rt" unlink "$base" "$main"
   fi
   if has walk; then
