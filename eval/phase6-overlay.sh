@@ -71,7 +71,7 @@ run_case() { # case lower_label lower_path file link stat
   case $cas in
     meta)
       ovl+=",symlinks=host,metadata=host"; user=(--user=host)
-      for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done ;;
+      for t in "${TOPS[@]}"; do extra+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host,metadata=host"); done ;;
     plain)
       for t in "${TOPS[@]}"; do extra+=(-v "$t:$t:ro"); done ;;
     up|up-perms)
@@ -87,7 +87,7 @@ run_case() { # case lower_label lower_path file link stat
   before=$(digest "$lower")
   "$bin" run -net=none "${user[@]}" "${extra[@]}" --mount "$ovl" \
     -e "CASE=$cas" -e "LOWER=$label" "$IMAGE" sh -c "$INNER" sh "$lower" "$file" "$link" "$st" </dev/null 2>&1 |
-    grep -E '^R|rungvx:|error' | head -20
+    grep -Ev 'platform=' | head -20
   after=$(digest "$lower")
   local same=yes
   [ "$before" = "$after" ] || same=no
