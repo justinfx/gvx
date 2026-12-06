@@ -17,15 +17,30 @@ Updated 2026-12-06.
   - phase1b at 63ba52a (KVM, measured): no `.gvx_meta` in host mode (2 in default mode). New dir `2775 user:<group>` via setgid parent (default: `2700`). `install -m 4755` gives host `755` (suid stripped; default: host `600`). chmod 600 reaches the host. chgrp to own group works; to a non-member gid and chown 0 give EPERM; chown to self ok. git status: "dubious ownership" as guest root, ok with `--user=host`. RO probe: `--user=host` reads the group-only file (0:<group> 660), `--user=1234` is denied and prints the warning.
   - Guest-created absolute or escaping links exist on the host but the guest cannot read them without `symlinks=host` (E9, and `python3 -m venv` fails on `bin/python3`). Rerun at 4984a54 with `metadata=host,symlinks=host`: E9 links readable, `python3 -m venv` works. Created modes `664`/`2775` with host umask 022 and 002 (umask fixup works). All E rows as expected; only E10 (teammate-owned file) untested.
 - `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
+- `kvm-auto` (f4307aa, stacked on `kvm-backend`): `--backend=auto` picks KVM on bare-metal Linux with a usable `/dev/kvm`, else systrap. Cross-builds, macOS tests pass; Linux unit tests not yet run on the test host.
+- phase5 at 63ba52a (KVM, NFSv3, medians of 3, ms), `gvx-patched` = `--user=host` + `symlinks=host,metadata=host` on both mounts:
+
+  | test | host | gvx | gvx-patched |
+  | :-- | --: | --: | --: |
+  | meta_create (10k) | 18523 | 27998 | 28579 |
+  | meta_stat | 4303 | 2222 | 5085 |
+  | meta_scandir | 302 | 258 | 478 |
+  | meta_unlink | 15102 | 19069 | 20432 |
+  | seq_write 512 MB | 4793 | 4806 | 4811 |
+  | seq_read | 4550 | 4650 | 4534 |
+  | walk_lstat (warm) | 145 | 820 | 862 |
+  | go_build_cold | 2416 | 4963 | 4727 |
+
+  - Measured: patched mode costs nothing on create, unlink, sequential I/O or the Go build (within noise of default gvx). stat is 2.3x slower than default gvx and 1.2x the host; scandir 1.9x default gvx.
+  - Inference: default gvx answers stat from `.gvx_meta`; `metadata=host` stats the host per call, so it pays NFS attribute revalidation like the host does.
+  - The `.gvx_meta` leftover under `gvx-patched` is inherited from the `gvx` run in the same work dir (one WD per script run), not created by the patched run (inference; phase1b measured none).
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
 ## Next tasks, in order
 
-1. On the test host: run `eval/phase5c-mountstats.sh` (confirms or refutes the 2 vs 3 RPC model).
-2. On the test host: run `go test ./pkg/sentry/fsimpl/hostfs ./pkg/gvx -run Symlink`, then `eval/phase2-paths.sh`. Success: `gvx-symhost` lists the link farm, resolves the tmp path, and the environment bootstrap works.
-3. Implement `hostfs-create-lookup`; verify with phase5 (create/unlink rows).
-4. Implement `hostfs-passthrough-writes` (9 commits); verify with phase1 plus `--user=host`.
-5. Optional: KVM auto-selection (bare metal + usable `/dev/kvm`, else systrap).
+1. On the test host: run `go test ./pkg/gvx -run 'KVMAutoEligible|OpenPlatformAuto'` and confirm `rungvx run` without `--backend` reports `kvm`.
+2. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
+3. Squash test-fix commits on feature branches before upstream PRs.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
