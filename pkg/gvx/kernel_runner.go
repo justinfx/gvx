@@ -451,6 +451,11 @@ func (s *Sandbox) initFreshKernel(mf *pgalloc.MemoryFile, bootClocks sentrytime.
 		tk.Destroy()
 		return nil, nil, nil, nil, err
 	}
+	if err := s.registerGPU(k); err != nil {
+		cleanupNetLog()
+		tk.Destroy()
+		return nil, nil, nil, nil, err
+	}
 	return k, tk, creds, cleanupNetLog, nil
 }
 

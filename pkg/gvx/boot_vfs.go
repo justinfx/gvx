@@ -491,6 +491,9 @@ func (s *Sandbox) mountStandardSubfilesystems(ctx context.Context, sctx gvcontex
 	if err := mountSubfs("/dev", "devtmpfs", dataOpts("")); err != nil {
 		return err
 	}
+	if err := s.createGPUDeviceFiles(sctx, vfsObj, creds, root); err != nil {
+		return err
+	}
 	if err := vfsEnsureDirAll(sctx, vfsObj, creds, root, "/dev/pts", 0o755); err != nil {
 		return fmt.Errorf("gvx: create guest directory /dev/pts: %w", err)
 	}
