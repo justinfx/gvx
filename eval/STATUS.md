@@ -112,6 +112,8 @@ Updated 2026-12-07.
 
 - phase7 docker:dind at 2775bf63 (measured, unprivileged, host docker CLI over the forwarded socket; auto=KVM / systrap): dockerd boot 1.0 / 1.6 s (15.9 s on KVM the first time, inference: includes fetching the dind image); info overlayfs, cgroup v2; pull of the builder image 116 / 132 s into an empty volume; nested `docker run` 0.63 / 0.66 s; DNS from a nested container ok; `docker build` (one RUN) 3.6 / 3.7 s; built image runs. Not tested: inside a k8s runner pod (AppArmor and ptrace limits there, source: docs/troubleshooting.md 2.1), host `docker pull` time for comparison.
 
+- GPU (source + prototype, not yet run): upstream gvx carries gVisor nvproxy but never registers it, so no /dev/nvidia* or CUDA in the guest. Host A5000, driver 570.211.01 (measured, nvidia-smi); nvproxy lists 570.172.08 and 570.195.03 on that branch but not 570.211.01 (source, version.go; exact match). Branch `gpu-nvproxy` (3a688e67): `--gpus=all`, `--gpu-driver-version`, `--gpu-caps`, Linux with `-tags nvproxy` (`bin/rungvx-gpu`). Pins a /dev descriptor before lockdown, Landlock device mounts with IOCTL_DEV, nvproxy seccomp rules. Driver libraries come from file mounts. phase8 tests nvidia-smi and a CUDA driver API round trip (eval/gpu/cudacheck.c) on systrap and KVM with ABI 570.195.03, and once without the override.
+
 ## Next tasks, in order
 
 0. Upstream PRs opened 2026-12-07: gfire-sigs/gvx#373 (kvm), #374 (hostfs symlinks), #375 (--user=host), #376 (NFS perf), #377 (overlay host lower + scratch, depends on #374). Follow review comments.
