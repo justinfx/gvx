@@ -31,6 +31,8 @@ DIND_RUN_IMAGE=${DIND_RUN_IMAGE:-$IMAGE}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-120}
 CASES=${CASES:-"auto systrap"}
 read -r -a EXTRA <<<"${DIND_FLAGS:-}"
+# The cases pick the backend, so bypass the rungvx-kvm wrapper if RUNGVX is it.
+GVX="$EVAL_DIR/bin/rungvx"; [ -x "$GVX" ] || GVX=$RUNGVX
 
 SAFE_REAL=$(realpath -e "$SAFE_TMP") || { echo "FATAL: $SAFE_TMP missing"; exit 1; }
 case "$SAFE_REAL" in "$NO_WRITE_PREFIX"/*) echo "FATAL: SAFE_TMP resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
@@ -55,7 +57,7 @@ r() {
 }
 
 echo "dind_image=$DIND_IMAGE run_image=$DIND_RUN_IMAGE cases=$CASES flags=${DIND_FLAGS:-}"
-"$RUNGVX" version </dev/null | head -1
+"$GVX" version </dev/null | head -1
 docker version --format 'host docker cli {{.Client.Version}}' 2>/dev/null </dev/null
 
 for c in $CASES; do
@@ -65,7 +67,7 @@ for c in $CASES; do
   printf 'FROM %s\nRUN echo built > /built.txt\n' "$DIND_RUN_IMAGE" >"$CW/ctx/Dockerfile"
 
   s=$(now_ms)
-  "$RUNGVX" run "${B[@]}" "${EXTRA[@]}" \
+  "$GVX" run "${B[@]}" "${EXTRA[@]}" \
     -p "unix:$SOCK:unix:/var/run/docker.sock" \
     --mount "type=volume,src=$CW/docker.ext4,dst=/var/lib/docker" \
     "$DIND_IMAGE" dockerd </dev/null >"$CW/dockerd.log" 2>&1 &
