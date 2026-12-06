@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Phase 5: NFS performance. Host vs rootless Docker vs gvx.
+# Phase 5: NFS performance. Host vs rootless Docker vs gvx (default mode and
+# gvx-patched: --user=host with symlinks=host,metadata=host mounts).
+# RUNTIMES selects a subset, for example RUNTIMES="host gvx gvx-patched".
 #
 # Writes only in a fresh directory under the tmp allocation, mounted at the
 # same realpath in every runtime (gvx cannot follow absolute host symlinks).
@@ -116,11 +118,18 @@ run_in() {
               -v "$WD:$WD" "$IMAGE" bash -c "$cmd" </dev/null 2>&1 ;;
     gvx)    "$RUNGVX" run -net=none -e TAG=gvx -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" -v "$WD:$WD" \
               "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
+    gvx-patched)
+            "$RUNGVX" run -net=none --user=host -e TAG=gvx-patched \
+              --mount "type=bind,src=$TOOL_MOUNT,dst=$TOOL_MOUNT,readonly,symlinks=host,metadata=host" \
+              --mount "type=bind,src=$WD,dst=$WD,symlinks=host,metadata=host" \
+              "$IMAGE" bash -c "$cmd" </dev/null 2>&1 | grep -v '^rungvx: platform' ;;
   esac
 }
 
+RUNTIMES=${RUNTIMES:-host docker gvx gvx-patched}
+
 sec "info"
-echo "WD=$WD SIZE_MB=$SIZE_MB NFILES=$NFILES REPS=$REPS WALK_ROOT=$WALK_ROOT"
+echo "RUNTIMES=$RUNTIMES WD=$WD SIZE_MB=$SIZE_MB NFILES=$NFILES REPS=$REPS WALK_ROOT=$WALK_ROOT"
 findmnt -T "$WD" -n -o SOURCE,OPTIONS | cut -c1-120
 uptime
 
@@ -128,7 +137,7 @@ sec "prime walk root (host, so all runtimes start attribute-cache warm)"
 TAG=prime "$PY" "$WD/bench.py" prime walk "$WALK_ROOT"
 
 LOG=$(mktemp)
-for rt in host docker gvx; do
+for rt in $RUNTIMES; do
   sec "$rt"
   for ((r = 1; r <= REPS; r++)); do
     run_in "$rt" "$PY $WD/bench.py \$TAG meta $WD/m-$rt-$r $NFILES"
@@ -150,6 +159,6 @@ done 2>&1 | tee "$LOG"
 sec "summary (median ms over reps; throughput in extra)"
 awk -F'\t' '$1=="B"{k=$3; v[$2,k]=v[$2,k]" "$4; x[$2,k]=$5; if(!(k in s)){s[k]=1; o[++n]=k}}
   function med(str,  a,m,i,j,t){m=split(str,a," "); for(i=1;i<=m;i++)for(j=i+1;j<=m;j++)if(a[j]+0<a[i]+0){t=a[i];a[i]=a[j];a[j]=t} return m?a[int((m+1)/2)]:"-"}
-  END{ split("host docker gvx",T," "); printf "%-17s","test"; for(i=1;i<=3;i++) printf "%-22s",T[i]; print "";
-       for(j=1;j<=n;j++){ printf "%-17s",o[j]; for(i=1;i<=3;i++){ m=med(v[T[i],o[j]]); e=x[T[i],o[j]]; if(e ~ /MB\/s/) m=m" ("e")"; printf "%-22s",m } print "" } }' "$LOG"
+  END{ nt=split(rts,T," "); printf "%-17s","test"; for(i=1;i<=nt;i++) printf "%-22s",T[i]; print "";
+       for(j=1;j<=n;j++){ printf "%-17s",o[j]; for(i=1;i<=nt;i++){ m=med(v[T[i],o[j]]); e=x[T[i],o[j]]; if(e ~ /MB\/s/) m=m" ("e")"; printf "%-22s",m } print "" } }' rts="$RUNTIMES" "$LOG"
 rm -f "$LOG"
