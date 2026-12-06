@@ -6,13 +6,14 @@ Updated 2026-12-06.
 
 - `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
 - `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
-- `hostfs-absolute-symlinks` (0eab901): `--mount ...,symlinks=host`. Unit tests pass on macOS (Linux-only tests compile, not yet run). Spec section 8.1 e2e test not written yet.
+- `hostfs-absolute-symlinks` (0eab901): `--mount ...,symlinks=host`. Unit tests pass on macOS and the test host. Spec section 8.1 e2e test not written yet.
 - `eval/phase5c-mountstats.sh` (measured at ec7bcdac, KVM, N=1000, 3 reps, identical each rep): NFS RPCs per file.
   - host `O_CREAT`: LOOKUP 1 + CREATE 1. host `O_CREAT|O_EXCL`: CREATE 1 + SETATTR 1. host unlink: REMOVE 1.
   - gvx create (either flag set): LOOKUP 1 + CREATE 1 + SETATTR 1 + GETATTR 1.02 = 4, not the 3 the spec modelled.
   - gvx unlink: REMOVE 1 + GETATTR 0.07-0.21 + LOOKUP 0-0.32.
   - Implication (inference): create-first (A+B) removes the LOOKUP, leaving 3 vs the host's 2. The extra GETATTR is likely the post-create `fstat` after SETATTR invalidated cached attributes; spec follow-up D moves up.
-- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`.
+- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`. Measured at 1a8d26f (KVM): gvx-symhost lists 37 entries / 22 links like the host, `/proj/.../tmp` resolves, env bootstrap `rc=0` (723 ms vs host 541 ms). Unpatched gvx unchanged (0 links, EACCES). follow_link/follow_stat compared different links per runtime (listing order); the script now picks one link on the host, rerun pending.
+- `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
 ## Next tasks, in order

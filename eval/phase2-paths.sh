@@ -34,7 +34,7 @@ r() { n=$1; shift; s=$(date +%s%N); o=$("$@" 2>&1); c=$?; e=$(date +%s%N)
 r mounts_nfs sh -c "grep -cE ' nfs4? ' /proc/mounts"
 r base_count sh -c "ls -A '$BASE' | wc -l"
 r base_links sh -c "find '$BASE' -maxdepth 1 -type l | wc -l"
-LINK=$(find "$BASE" -maxdepth 1 -type l | head -1)
+: "${LINK:?}"
 r readlink readlink "$LINK"
 r follow_link sh -c "ls '$LINK/' | head -3"
 r follow_stat stat -L -c '%F %u:%g %a' "$LINK"
@@ -63,13 +63,17 @@ case_run() {
   results+=("$out")
 }
 
+# One link for every runtime: the first by name whose target is a directory on
+# the host, so listing order cannot pick different links per runtime.
+LINK=$(find "$BASE" -maxdepth 1 -type l -xtype d 2>/dev/null | sort | head -1)
+echo "LINK=$LINK"
 ROMOUNTS=()
 for t in "${TOPS[@]}"; do ROMOUNTS+=(-v "$t:$t:ro"); done
 RSLAVE=()
 for t in "${TOPS[@]}"; do RSLAVE+=(--mount "type=bind,src=$t,dst=$t,readonly,bind-propagation=rslave"); done
 SYMHOST=()
 for t in "${TOPS[@]}"; do SYMHOST+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
-ENVS=(-e "BASE=$BASE" -e "SAFE_TMP=$SAFE_TMP" -e "TOOL_DIR=$TOOL_DIR" -e "ENV_BOOTSTRAP=$ENV_BOOTSTRAP" -e "ENV_RESOLVE=$ENV_RESOLVE" -e "TOOL_NAME=$TOOL_NAME" -e "USER=${USER:-$(id -un)}" -e "HOME=/tmp")
+ENVS=(-e "BASE=$BASE" -e "LINK=$LINK" -e "SAFE_TMP=$SAFE_TMP" -e "TOOL_DIR=$TOOL_DIR" -e "ENV_BOOTSTRAP=$ENV_BOOTSTRAP" -e "ENV_RESOLVE=$ENV_RESOLVE" -e "TOOL_NAME=$TOOL_NAME" -e "USER=${USER:-$(id -un)}" -e "HOME=/tmp")
 
 sec "docker (default bind)"
 next_cand
@@ -89,7 +93,7 @@ case_run gvx-symhost "$RUNGVX" run "${ENVS[@]}" -e TAG=gvx-symhost -e "CAND=$CAN
 
 sec "host (last, so it doesn't pre-trigger autofs for the others)"
 next_cand
-case_run host env TAG=host BASE="$BASE" CAND="$CAND" SAFE_TMP="$SAFE_TMP" TOOL_DIR="$TOOL_DIR" ENV_BOOTSTRAP="$ENV_BOOTSTRAP" ENV_RESOLVE="$ENV_RESOLVE" TOOL_NAME="$TOOL_NAME" bash -c "$INNER"
+case_run host env TAG=host BASE="$BASE" LINK="$LINK" CAND="$CAND" SAFE_TMP="$SAFE_TMP" TOOL_DIR="$TOOL_DIR" ENV_BOOTSTRAP="$ENV_BOOTSTRAP" ENV_RESOLVE="$ENV_RESOLVE" TOOL_NAME="$TOOL_NAME" bash -c "$INNER"
 
 sec "summary (rc / time)"
 printf '%s\n' "${results[@]}" | awk -F'\t' '$1=="R"{v[$2,$3]=$4"/"$5; if(!($3 in seen)){seen[$3]=1; ops[++n]=$3}}
