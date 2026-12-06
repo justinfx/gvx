@@ -110,6 +110,8 @@ Updated 2026-12-07.
 - Ruled out for the cold cost (measured): dirty writeback (sync), sandbox start (WARMUP), the tool mount (NO_TOOL), the startup sweep (SUBDIR). A host scandir pass clears it.
 - Eval tools: `GVX_PROFILE` in cmd/rungvx (eval only); phase5d switches TRACE_FIRST, STRACE_WALL, SYNC_BEFORE, WARMUP, NO_TOOL, HOST_PASS, SUBDIR, NFSSTAT; phase5g wchan sampler; phase5h perf stacks (needs perf_event_paranoid <= 1).
 
+- phase7 docker:dind at 2775bf63 (measured, unprivileged, host docker CLI over the forwarded socket; auto=KVM / systrap): dockerd boot 1.0 / 1.6 s (15.9 s on KVM the first time, inference: includes fetching the dind image); info overlayfs, cgroup v2; pull of the builder image 116 / 132 s into an empty volume; nested `docker run` 0.63 / 0.66 s; DNS from a nested container ok; `docker build` (one RUN) 3.6 / 3.7 s; built image runs. Not tested: inside a k8s runner pod (AppArmor and ptrace limits there, source: docs/troubleshooting.md 2.1), host `docker pull` time for comparison.
+
 ## Next tasks, in order
 
 0. Upstream PRs opened 2026-12-07: gfire-sigs/gvx#373 (kvm), #374 (hostfs symlinks), #375 (--user=host), #376 (NFS perf), #377 (overlay host lower + scratch, depends on #374). Follow review comments.
