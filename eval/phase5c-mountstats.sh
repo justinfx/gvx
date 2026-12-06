@@ -18,7 +18,7 @@
 #
 # Usage:
 #   ./phase5c-mountstats.sh 2>&1 | tee results/phase5c-<tag>.txt
-#   N=1000 REPS=3 RUNTIMES="host gvx" ./phase5c-mountstats.sh
+#   N=1000 REPS=3 RUNTIMES="host gvx gvx-patched" ./phase5c-mountstats.sh
 
 set -u
 
@@ -65,6 +65,7 @@ run_loop() { # runtime mode dir n
   case $rt in
     host) python3 -c "$LOOP" "$mode" "$d" "$n" ;;
     gvx)  "$RUNGVX" run -net=none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
+    gvx-patched) "$RUNGVX" run -net=none --user=host --mount "type=bind,src=$d,dst=$d,symlinks=host,metadata=host" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 | { grep -v '^rungvx: platform' || true; }; return "${PIPESTATUS[0]}" ;;
     docker) docker run --rm --pull=never --network none -v "$d:$d" "$IMAGE" python3 -c "$LOOP" "$mode" "$d" "$n" </dev/null ;;
   esac
 }
