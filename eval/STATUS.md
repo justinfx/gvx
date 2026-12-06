@@ -71,10 +71,13 @@ Updated 2026-12-06.
 
 - Host call budgets (measured, unit test counts, macOS and Linux): `hostfs-create-lookup` sets `syscallBudget` and `firstTouchBudget` to the measured counts. It saves 1 call on steady create, hard link and symlink, and 1 on cold rename, chmod, utimens and hard link. The upstream tag already ran 1 to 2 under several of its own budgets.
 
+- Full phase5 at ca01f419 (measured, KVM, REPS=3, 10k files; NFS about 2x slower than earlier runs: host create 35.0 s vs 18.5 s). Ratios to the host, docker / gvx / gvx-patched: create 0.93 / 1.26 / 1.45; stat 1.06 / 1.02 / 1.12; scandir+lstat 0.92 / 4.0 / 13.5; unlink 0.95 / 1.40 / 1.41; seq write and read equal (patched read 97 vs 107 MB/s); warm walk 5.3 / 5.7 / 6.1; cold go build 1.13 / 1.94 / 1.92. Docker's warm walk is now as slow as gvx, so the walk cost is not gvx-specific.
+- Patched scandir+lstat is not a regression (measured, alternating 1811e076 and ca01f419: 6.5 and 1.9 s vs 4.3 and 5.8 s). It tracks NFS latency: 1.9 to 7.1 s for 10k entries against 0.26 to 0.53 s on the host, about +0.2 to 0.6 ms per entry. Impact: `ls -l` of a 10k directory takes seconds. Likely one attribute RPC per entry where the host gets attributes in bulk from the listing (inference). Candidate patch, not low-hanging.
+
 ## Next tasks, in order
 
-1. Full phase5 run (REPS=3, NFILES=10000) for final numbers.
-2. Squash test-fix commits on feature branches before upstream PRs.
+1. Squash test-fix commits on feature branches before upstream PRs.
+2. Optional: bulk attributes for guest listings on NFS (patched scandir 4 to 14x the host).
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
