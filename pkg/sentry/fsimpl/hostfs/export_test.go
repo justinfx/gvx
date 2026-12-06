@@ -192,6 +192,11 @@ func (c *countingHost) fstat(f *os.File) (hostInfo, error) {
 	return c.hostBackend.fstat(f)
 }
 
+func (c *countingHost) fstatCreated(f *os.File) (hostInfo, error) {
+	c.count("fstatCreated")
+	return c.hostBackend.fstatCreated(f)
+}
+
 func (c *countingHost) mkdir(rel string) error {
 	c.countPath("mkdir", rel)
 	return c.hostBackend.mkdir(rel)
@@ -269,6 +274,11 @@ func (c *countingHost) fstatDir(dir hostDirHandle) (hostInfo, error) {
 func (c *countingHost) lstatAt(dir hostDirHandle, name string) (hostInfo, error) {
 	c.count("lstatAt")
 	return c.hostBackend.lstatAt(dir, name)
+}
+
+func (c *countingHost) lstatAtCached(dir hostDirHandle, name string) (hostInfo, error) {
+	c.count("lstatAtCached")
+	return c.hostBackend.lstatAtCached(dir, name)
 }
 
 func (c *countingHost) openChildAt(dir hostDirHandle, name string, flags int, perm os.FileMode) (*os.File, error) {
