@@ -84,13 +84,15 @@ for c in $CASES; do
 
   if [ "$up" = yes ]; then
     export DOCKER_HOST="unix://$SOCK"
+    # Fresh client config: the user's ~/.docker may not be writable by buildx.
+    export DOCKER_CONFIG="$CW/docker-config"; mkdir -p "$DOCKER_CONFIG"
     r "$c" info docker info --format '{{.Driver}} {{.CgroupVersion}} {{.OperatingSystem}}'
     r "$c" pull docker pull -q "$DIND_RUN_IMAGE"
     r "$c" run docker run --rm "$DIND_RUN_IMAGE" sh -c 'id; uname -r'
     r "$c" run_net docker run --rm "$DIND_RUN_IMAGE" sh -c 'getent hosts example.com || echo no-dns'
     r "$c" build docker build -q -t p7-build "$CW/ctx"
     r "$c" run_built docker run --rm p7-build cat /built.txt
-    unset DOCKER_HOST
+    unset DOCKER_HOST DOCKER_CONFIG
   else
     echo "dockerd log tail ($c):"; tail -20 "$CW/dockerd.log" | sed 's/^/  /'
   fi
