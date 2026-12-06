@@ -131,6 +131,7 @@ echo "WD=$WD N=$N MIN=$MIN RUNTIMES=$RUNTIMES WALK_ROOT=$WALK_ROOT"
 strace -V | head -1
 echo "Columns: R runtime mode syscall per_op us_per_op (N run minus N=0 run, divided by ops; |per_op| >= MIN)"
 echo "         T runtime mode ops syscalls_per_op syscall_us_per_op wall_traced=us/op wall=us/op (guest loop, untraced)"
+echo "         W runtime mode first=us/op again=us/op (untraced, before and after the traced run)"
 echo "         syscall us is strace -c time summed over threads; wall is the guest loop only"
 
 MODES=${MODES:-create list scandir lstat unlink walk}
@@ -143,11 +144,14 @@ for rt in $RUNTIMES; do
   has create && report "$rt" create "$base" "$main"
   for m in list scandir lstat; do
     has "$m" || continue
-    # The untraced run goes first, so both see the same client cache state
-    # as far as one earlier pass allows.
-    plain=$(untraced "$rt" "$m" "$d" "$N")
+        plain=$(untraced "$rt" "$m" "$d" "$N")
     main=$(trace "$rt" "$m" "$d" "$N")
     report "$rt" "$m" "$base" "$main" "$plain"
+    # A second untraced run after the traced one: the first pays for state
+    # the earlier runs left cold, the second shows the warm cost.
+    again=$(untraced "$rt" "$m" "$d" "$N")
+    awk -v rt="$rt" -v m="$m" -v a="$plain" -v b="$again" -v n="$N" \
+      'BEGIN { printf "W\t%s\t%s\tfirst=%.1f\tagain=%.1f\n", rt, m, a / n, b / n }'
   done
   if has unlink; then
     main=$(trace "$rt" unlink "$d" "$N")
