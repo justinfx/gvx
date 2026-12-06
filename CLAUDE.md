@@ -4,9 +4,9 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 
 ## Branches
 
-- Feature branches start from the tested upstream tag and hold one change each, ready for an upstream PR. Current base: upstream tag `v0.34.10002026113000`; branches ported to it carry a `-v34` suffix where an older v0.31 branch exists. The v0.31 `eval` is kept as `eval-v31`.
+- Feature branches start from the tested upstream tag and hold one change each, ready for an upstream PR. Current base: upstream tag `v0.34.10002026113000`. The v0.31 `eval` is kept as `eval-v31`; the pre-squash v0.34 `eval` (which the commit ids in STATUS.md point into) is tag `eval-v34-presquash`. Old per-patch branches were deleted after the squash; the backlog names below are the original patch names.
 - `eval` = the upstream tag + this file + `eval/` + merges of the feature branches. Build and test from `eval`. Never send it upstream. Rebuild it from scratch when moving to a new upstream tag.
-- Upstream PR branches (squashed, one commit per change): `pr/kvm`, `pr/hostfs-symlinks`, `pr/user-host`, `pr/overlay-host-lower` (on `pr/hostfs-symlinks`), `pr/hostfs-nfs-perf`. Drafts of their descriptions live in `eval/pr-drafts/` (git-ignored locally).
+- Upstream PR branches (squashed, one commit per change; these are the feature branches now): `pr/kvm`, `pr/hostfs-symlinks`, `pr/user-host`, `pr/overlay-host-lower` (on `pr/hostfs-symlinks`), `pr/hostfs-nfs-perf`. Drafts of their descriptions live in `eval/pr-drafts/` (git-ignored locally).
 - `upstream` remote: https://github.com/gfire-sigs/gvx
 
 ## Workflow (two machines)
