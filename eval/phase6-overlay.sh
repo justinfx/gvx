@@ -97,7 +97,7 @@ run_case() { # case lower_label lower_path file link stat
 }
 
 LINK=$(find "$LINKFARM_DIR" -maxdepth 1 -type l -xtype d 2>/dev/null | sort | head -1)
-STATF=$(find "$LINKFARM_DIR" -maxdepth 1 \( -type f -o -type d \) ! -path "$LINKFARM_DIR" 2>/dev/null | sort | head -1)
+STATF=$(find "$LINKFARM_DIR" -maxdepth 1 -type f 2>/dev/null | sort | head -1)
 echo "LINKFARM_DIR=$LINKFARM_DIR LINK=${LINK:-none} STATF=${STATF:-none}"
 echo "# R case lower check rc result; H case lower host_unchanged"
 CASES="meta plain"

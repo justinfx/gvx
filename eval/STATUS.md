@@ -8,6 +8,26 @@ Updated 2026-12-07.
   - Upstream v0.34 vs ours at v0.31 (measured): upstream `perms=host` behaves like our `metadata=host` for writes, but rejects absolute and escaping guest symlinks (venv broken) and gives the guest only its primary group. Upstream create costs 4 NFS RPCs (ours 2), unlink adds 0.36 GETATTR. Upstream default-mode stat 566 ms vs host 4480 ms; phase5b shows no stale reads (append, mtime, chmod, replace all within 0.6 s), so it is not a stale cache.
   - Dropped: `hostfs-passthrough-writes` (`metadata=host`) and `hostfs-overlay-lower`. Reworked: `gvx-user-host`, `hostfs-perm-host-symlinks`, `hostfs-overlay-lower-opts`. Ported: `kvm-backend`, `kvm-auto`, `hostfs-absolute-symlinks`, `hostfs-create-lookup` (merged with upstream's info-returning create), `hostfs-sweep-names`, `hostfs-unlink-cached` (keyed on `perms=host`), `hostfs-dirent-buffer`.
   - Eval scripts use `perms=host` with `--user=host --umask host` for the patched runs.
+  - v0.34 remeasured at 4ff36b09 (measured):
+    - phase1b: `--user=host` gives the full supplementary group list (upstream: primary only); `perms=host,symlinks=host` creates absolute and relative links verbatim, venv works (upstream and R2nosym: EACCES). Files 664, dirs 2775 with the setgid group, no `.gvx_meta`. chgrp/chown, git and RO probe as at v0.31.
+    - phase5c (N=1000): patched create and create_excl CREATE + SETATTR (2 RPCs), unlink REMOVE only. The `gvx-up` rows were empty: phase5c has no `gvx-up` case (gvx = our build with defaults).
+    - phase5 (NFSv3, medians of 3, ms):
+
+      | test | host | gvx-up | gvx-up-perms | patched systrap | patched KVM |
+      | :-- | --: | --: | --: | --: | --: |
+      | meta_create (10k) | 19244 | 29578 | 29889 | 19724 | 20071 |
+      | meta_stat | 4406 | 1397 | 4904 | 4785 | 5346 |
+      | meta_scandir | 276 | 75 | 304 | 333 | 502 |
+      | meta_unlink | 15403 | 19709 | 21396 | 16260 | 16840 |
+      | walk_lstat warm | 140 | 551 | 483 | 459 | 887 |
+      | go_build_cold | 2455 | 6302 | 6293 | 6404 | 4738 |
+      | seq read/write | 113/106 MB/s | same | same | same | same |
+
+      - Create and unlink about 1.0x the host with our patches (upstream 1.3x to 1.5x, with or without `perms=host`).
+      - Upstream default-mode stat and scandir beat the host 3x; every `perms=host` run loses that and lands near host speed (inference: permission checks go back to the host).
+      - KVM: cold go build 1.9x vs systrap 2.6x, but warm walk, stat and scandir slower than systrap (inference: each Sentry host syscall costs a VM exit). `--backend=auto` is not a clear win for metadata-heavy work.
+      - `.gvx_meta` leftovers listed after every runtime come from the shared WD and the gvx-up run (inference; phase1b shows none from patched runs).
+    - phase6: patched overlay with `symlinks=host,perms=host` shows all 37 link-farm entries (upstream 15), absolute links read and follow; fixture checks all pass. Create and remove in the root-owned 2755 link-farm dir get EACCES, correct under host permissions. Upstream rejects `perms=` on an overlay. Host unchanged in every case. `read_owned` on the link farm picked a directory; STATF now takes regular files only.
 
 - `kvm-backend` (60b1881): `--backend=kvm` on Linux. Built and measured on the test host; works.
 - `eval`: upstream v0.31.10002026113000 + eval scripts + `kvm-backend` and `hostfs-absolute-symlinks` merged.
@@ -94,7 +114,9 @@ Updated 2026-12-07.
 
 1. Parked: the rest of the cold scandir cost (about 5x warm, about 1250 GETATTR per 2000 new entries). Passing DT_UNKNOWN through to the guest is unlikely to help: gvx reads the host directory ahead of the guest's lstats, so the NFS client sees the same pattern (inference).
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
-3. Rerun on v0.34 `eval`: phase1b, phase5 (with `gvx-up`), phase5c, phase6. Find where upstream's fast default-mode stat comes from and whether `perms=host` can get it.
+3. Find where upstream's fast default-mode stat comes from and whether `perms=host` can get it (biggest remaining metadata win).
+4. Decide the default backend: keep `auto` (KVM) or prefer systrap; KVM wins builds, loses metadata walks.
+5. Rerun phase6 for the link-farm `read_owned` row after the STATF fix.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
