@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"z.gfire.dev/gvx/pkg/abi/linux"
+	"z.gfire.dev/gvx/pkg/errors/linuxerr"
 )
 
 // createN creates n empty files d/f0000.. through the VFS.
@@ -109,5 +110,64 @@ func TestUnlinkOfStaleEntryLooksUpOnce(t *testing.T) {
 		if _, err := os.Lstat(e.host(fmt.Sprintf("d/f%04d", i))); !os.IsNotExist(err) {
 			t.Errorf("host d/f%04d after unlink: %v, want not exist", i, err)
 		}
+	}
+}
+
+// TestCreateFirstSkipsNameLookup checks that the workspace creates a new file
+// without a host lookup of the name. The VFS walk still looks it up once.
+func TestCreateFirstSkipsNameLookup(t *testing.T) {
+	e, ch, _ := newCountEnv(t)
+	if !e.ws.plainNames() {
+		t.Skip("the volume folds case or keeps name state; create keeps its lookup")
+	}
+	e.mustMkdir("d")
+	e.createN("d", 0, 2)
+	const n = 10
+	ch.reset()
+	e.createN("d", 2, n)
+	if got := ch.got("lstatAt"); got > n {
+		t.Errorf("%d creates made %d lstatAt calls, want at most %d: %s", n, got, n, ch.dump())
+	}
+}
+
+// TestExclusiveCreateOfHostEntriesFails checks that a guest O_EXCL create
+// fails with EEXIST on names that a host process created, whatever their type.
+func TestExclusiveCreateOfHostEntriesFails(t *testing.T) {
+	e := newEnv(t)
+	e.mustMkdir("d")
+	if err := os.WriteFile(e.host("d/file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", e.host("d/dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.host("d/sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"file", "dangling", "sub"} {
+		fd, err := e.open("d/"+name, linux.O_CREAT|linux.O_EXCL|linux.O_WRONLY, 0o644)
+		if err == nil {
+			fd.DecRef(e.ctx)
+		}
+		if !linuxerr.Equals(linuxerr.EEXIST, err) {
+			t.Errorf("O_EXCL create of host %s = %v, want EEXIST", name, err)
+		}
+	}
+}
+
+// TestCreateOverHostClutterReplacesIt checks that a create at a name that
+// holds hidden host clutter still replaces the clutter, which the create-first
+// path leaves to the lookup path.
+func TestCreateOverHostClutterReplacesIt(t *testing.T) {
+	e := newClutterEnv(t, hostOSDarwin)
+	writeHost(t, e, ".DS_Store", []byte("finder"))
+	fd, err := e.open(".DS_Store", linux.O_CREAT|linux.O_EXCL|linux.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("O_EXCL create over clutter: %v", err)
+	}
+	fd.DecRef(e.ctx)
+	data, err := os.ReadFile(e.host(".DS_Store"))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("host .DS_Store after create = %q, %v; want empty", data, err)
 	}
 }
