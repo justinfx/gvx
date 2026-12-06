@@ -81,6 +81,8 @@ func TestMetadataHostWorksUnderHostLockdown(t *testing.T) {
 				t.Fatalf("closeMounts: %v", err)
 			}
 		}()
+		// getgid is not allowed after lockdown; read the ids first.
+		uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
 		st, err := applyHostfsTestLockdownOpts(sb.lockdownOptions())
 		if err != nil {
 			t.Fatalf("applyHostfsTestLockdownOpts: %v", err)
@@ -100,7 +102,7 @@ func TestMetadataHostWorksUnderHostLockdown(t *testing.T) {
 		if err := ws.Chmod("README", 0o600); err != nil {
 			t.Fatalf("Chmod: %v", err)
 		}
-		if err := ws.Chown("README", uint32(os.Getuid()), uint32(os.Getgid())); err != nil {
+		if err := ws.Chown("README", uid, gid); err != nil {
 			t.Fatalf("Chown: %v", err)
 		}
 		if err := ws.Symlink("/etc/hostname", "abs"); err != nil {
