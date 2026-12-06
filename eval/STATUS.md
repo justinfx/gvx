@@ -78,24 +78,26 @@ Updated 2026-12-06.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
-| Test | Rootless Docker | gvx systrap | gvx KVM |
-| --- | --- | --- | --- |
-| Warm start `run true` (absolute) | 387 ms | 31 ms | 108 ms |
-| Start with default networking | 515 ms | 47 ms | 121 ms |
-| Idle memory per sandbox (PSS) | 13 MiB + 133 MiB daemons | 40 MiB | 44 MiB |
-| CPU-only loop | 1.0x | 1.02x | 1.01x |
-| 2,000 fork/exec | 0.8x | 2.37x | 2.17x |
-| 500k tiny syscalls | 1.0-1.2x | 1.91x | 0.34x |
-| 3,000 runs of a small program | 0.9x | 2.11x | 1.70x |
-| Cold `go build` hello world | 1.16x | 3.35x | 2.02x |
-| Create 10k files (NFS) | 1.0x | 1.44x | 1.52x |
-| Delete 10k files (NFS) | 1.0x | 1.19x | 1.28x |
-| stat 10k files (NFS) | 1.0x | 0.40x | 0.51x |
-| Directory walk, warm | 4.3-5.5x | 2.65x | 5.97x |
-| Directory walk, cold | 1.1x | 1.22x | 1.37x |
-| Sequential NFS read/write | 1.0x | 1.0x | 1.0x |
-| `--memory` enforced | yes | yes | yes |
-| `--cpus` enforced | no (no cpu cgroup delegation) | yes | yes |
+| Test | Rootless Docker | gvx systrap | gvx KVM | Impact on a real job (gvx) |
+| --- | --- | --- | --- | --- |
+| Warm start `run true` (absolute) | 387 ms | 31 ms | 108 ms | Saves 0.3 s per run vs Docker. Matters for many short tasks. |
+| Start with default networking | 515 ms | 47 ms | 121 ms | Same as above. |
+| Idle memory per sandbox (PSS) | 13 MiB + 133 MiB daemons | 40 MiB | 44 MiB | Negligible on 128 GiB; no daemon. |
+| CPU-only loop | 1.0x | 1.02x | 1.01x | None. Renders and sims run at host speed. |
+| 2,000 fork/exec | 0.8x | 2.37x | 2.17x | About +0.9 ms per spawn (host 1.35 to 1.8 s for 2,000). 1,000 spawns: +1 s. Matters only when spawning is most of the job. |
+| 500k tiny syscalls | 1.0-1.2x | 1.91x | 0.34x | About +3 us per syscall on systrap; none on KVM. |
+| 3,000 runs of a small program | 0.9x | 2.11x | 1.70x | Same cause as fork/exec. |
+| Cold `go build` hello world | 1.16x | 3.35x | 2.02x | Host 2.5 s; +2.5 s on KVM, +5.6 s on systrap. Real builds scale with spawns and stats (inference): the biggest visible cost. |
+| Create 10k files (NFS) | 1.0x | 1.44x | 1.52x | Host 18.5 s (1.85 ms per file). Patched about 1.2x: +0.4 ms per file, +4 s per 10k. |
+| Delete 10k files (NFS) | 1.0x | 1.19x | 1.28x | Host 14.6 s. Patched about 1.17x: +2.5 s per 10k. |
+| stat 10k files (NFS) | 1.0x | 0.40x | 0.51x | Faster than the host. |
+| Directory walk, warm | 4.3-5.5x | 2.65x | 5.97x | 17k entries: host 145 ms, gvx 0.5 to 0.85 s. About +20 to 40 us per entry: a 1M-entry scan adds 20 to 40 s. |
+| Directory walk, cold | 1.1x | 1.22x | 1.37x | NFS dominates; small. |
+| Sequential NFS read/write | 1.0x | 1.0x | 1.0x | None. |
+| `--memory` enforced | yes | yes | yes | |
+| `--cpus` enforced | no (no cpu cgroup delegation) | yes | yes | |
+
+Impact column: absolute costs derived from the measured medians (inference for anything scaled beyond the test size). Overall: invisible for CPU-bound, streaming and short tool jobs; seconds for scripts with thousands of spawns or file creates; most visible in builds and large metadata scans.
 
 Functional (systrap, unpatched): container root reaches files through supplementary groups in both runtimes; non-root guests fail in both (Docker: no subuid range; gvx: unrecorded files show as root:root). gvx hides absolute host symlinks, creates host files 0600/dirs 0700, keeps chmod/chown/chgrp virtual. Automounts work in gvx; rootless Docker needs `rslave`. Host-side changes visible in gvx within one 200 ms poll; 2/83 polls showed a stat size vs content mismatch.
 
