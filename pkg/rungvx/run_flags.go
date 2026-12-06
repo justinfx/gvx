@@ -162,6 +162,9 @@ type sandboxFlagValues struct {
 	entrypoint             string
 	user                   string
 	umask                  string
+	gpus                   string
+	gpuDriverVersion       string
+	gpuCaps                string
 	hostname               string
 	name                   string
 	memory                 string
@@ -282,6 +285,9 @@ func (f *sandboxFlagValues) registerIdentityAndEnvFlags(fs *flag.FlagSet, defs f
 	registerAlias([]string{"u", "user"}, func(n string) {
 		fs.StringVar(&f.user, n, "", `Run as user[:group], by name or number; "host" runs as the host user and groups (a guest user named host stays reachable by number)`)
 	})
+	fs.StringVar(&f.gpus, "gpus", "", "Pass host NVIDIA GPUs to the guest through nvproxy (\"all\"); needs a Linux build with -tags nvproxy")
+	fs.StringVar(&f.gpuDriverVersion, "gpu-driver-version", "", "Driver version used to pick the nvproxy ABI, e.g. 570.195.03 for a newer patch release on the same branch")
+	fs.StringVar(&f.gpuCaps, "gpu-caps", "", "NVIDIA driver capabilities exposed to the guest (default \"compute,utility\")")
 	fs.StringVar(&f.umask, "umask", "", "Initial guest umask in octal (e.g. 0002 or 0022) or \"host\" to inherit the host process umask")
 	registerAlias([]string{"h", "hostname"}, func(n string) {
 		fs.StringVar(&f.hostname, n, "", "Guest hostname")
@@ -551,6 +557,18 @@ func (f *sandboxFlagValues) buildBaseConfig(fs *flag.FlagSet, stdin io.Reader, s
 		guestUser, hostIdentity = "", true
 	}
 
+	gpus := false
+	switch strings.ToLower(strings.TrimSpace(f.gpus)) {
+	case "":
+	case "all":
+		gpus = true
+	default:
+		return gvx.Config{}, false, fmt.Errorf("--gpus: only \"all\" is supported, got %q", f.gpus)
+	}
+	if !gpus && (f.gpuDriverVersion != "" || f.gpuCaps != "") {
+		return gvx.Config{}, false, fmt.Errorf("--gpu-driver-version and --gpu-caps need --gpus=all")
+	}
+
 	warningsOut := stderr
 	stderrOut := stderr
 	if f.autoPublish && stderr != nil {
@@ -561,6 +579,9 @@ func (f *sandboxFlagValues) buildBaseConfig(fs *flag.FlagSet, stdin io.Reader, s
 
 	cfg := gvx.Config{
 		Platform:               backend,
+		GPUs:                   gpus,
+		GPUDriverVersion:       strings.TrimSpace(f.gpuDriverVersion),
+		GPUCaps:                strings.TrimSpace(f.gpuCaps),
 		AllowUnconfinedSystrap: f.allowUnconfinedSystrap,
 		Architecture:           arch,
 		CPUProfile:             cpuProfile,

@@ -602,3 +602,17 @@ func TestLinuxApplyWithAllowBindAttach(t *testing.T) {
 	}
 	_ = unix.Close(fd)
 }
+
+func TestLandlockDeviceAccessAddsIoctl(t *testing.T) {
+	handled := uint64(landlockFileWriteAccessFS | unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
+	if got := landlockDeviceAccessFS(handled, false, true, true); got&unix.LANDLOCK_ACCESS_FS_IOCTL_DEV == 0 {
+		t.Fatalf("device access %#x lacks IOCTL_DEV", got)
+	}
+	if got := landlockDeviceAccessFS(handled, false, true, false); got&unix.LANDLOCK_ACCESS_FS_IOCTL_DEV != 0 {
+		t.Fatalf("file access %#x has IOCTL_DEV", got)
+	}
+	noIoctl := uint64(landlockFileWriteAccessFS)
+	if got := landlockDeviceAccessFS(noIoctl, false, true, true); got&^noIoctl != 0 {
+		t.Fatalf("device access %#x exceeds handled %#x", got, noIoctl)
+	}
+}

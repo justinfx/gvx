@@ -60,7 +60,9 @@ func (s *Sandbox) syscallFilter() func() error {
 			// its own clone flags.
 			CgoEnabled: cgoBuild,
 		}
+		gpuRules := s.gpuSeccomp(&opt)
 		rules, denyRules := config.Rules(opt)
+		rules.Merge(gpuRules)
 		rules.Merge(embedderRules(s.cfg, hostDirs, len(s.volumes) > 0 || s.rootVolume != nil))
 		if len(s.extRecvMsgFDs) > 0 {
 			rules.Merge(extensionSeccompRules(s.extRecvMsgFDs))

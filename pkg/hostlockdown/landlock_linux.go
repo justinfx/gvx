@@ -107,6 +107,16 @@ func landlockMountAccessFS(handled uint64, readOnly, isFile bool) uint64 {
 	return landlockDirWriteAccessFS & handled
 }
 
+// landlockDeviceAccessFS adds the device ioctl right to the access of a
+// device mount, masked to handled. Other mounts get landlockMountAccessFS.
+func landlockDeviceAccessFS(handled uint64, readOnly, isFile, isDevice bool) uint64 {
+	access := landlockMountAccessFS(handled, readOnly, isFile)
+	if isDevice {
+		access |= unix.LANDLOCK_ACCESS_FS_IOCTL_DEV & handled
+	}
+	return access
+}
+
 // applyLandlock confines filesystem path lookups to mounts before seccomp
 // blocks the Landlock system calls. It returns the symlink-resolved mount
 // paths in order.
@@ -163,7 +173,7 @@ func applyLandlock(mounts []HostMount) ([]string, error) {
 	defer unix.Close(rulesetFD)
 
 	for i, m := range mounts {
-		if err := addLandlockMountRule(rulesetFD, mountsReal[i], handled, m.ReadOnly, m.File); err != nil {
+		if err := addLandlockMountRule(rulesetFD, mountsReal[i], handled, m.ReadOnly, m.File || m.Device, m.Device); err != nil {
 			return nil, err
 		}
 	}
@@ -174,7 +184,7 @@ func applyLandlock(mounts []HostMount) ([]string, error) {
 	return mountsReal, nil
 }
 
-func addLandlockMountRule(rulesetFD int, realPath string, handled uint64, readOnly, isFile bool) error {
+func addLandlockMountRule(rulesetFD int, realPath string, handled uint64, readOnly, isFile, isDevice bool) error {
 	openFlags := unix.O_PATH | unix.O_CLOEXEC
 	if !isFile {
 		openFlags |= unix.O_DIRECTORY
@@ -186,7 +196,7 @@ func addLandlockMountRule(rulesetFD int, realPath string, handled uint64, readOn
 	defer unix.Close(pathFD)
 
 	rule := unix.LandlockPathBeneathAttr{
-		Allowed_access: landlockMountAccessFS(handled, readOnly, isFile),
+		Allowed_access: landlockDeviceAccessFS(handled, readOnly, isFile, isDevice),
 		Parent_fd:      int32(pathFD),
 	}
 	_, _, errno := unix.Syscall6(
