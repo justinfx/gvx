@@ -151,3 +151,29 @@ if [ "${DETAIL:-0}" = 1 ]; then
     done
   done
 fi
+
+# STACK_CALL=<syscall>: run DETAIL_N ops of each mode in STACK_MODES (default
+# create) per gvx runtime under strace -k for that one syscall, and print the
+# most common call stacks (innermost 8 frames outside the syscall wrappers).
+if [ -n "${STACK_CALL:-}" ]; then
+  dn=${DETAIL_N:-200}
+  for rt in $RUNTIMES; do
+    [ "$rt" = host ] && continue
+    d="$WD/$rt"
+    for mode in ${STACK_MODES:-create}; do
+      out=$(mktemp "$WD/.strace.XXXXXX")
+      mapfile -t cmd < <(run_cmd "$rt")
+      strace -f -k -e trace="$STACK_CALL" -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$dn" </dev/null >/dev/null 2>&1
+      echo "=== S $rt $mode n=$dn $STACK_CALL: count stack ==="
+      awk '
+        /^[0-9]+ / { if (st != "") c[st]++; st = ""; k = 0; next }
+        /^ > / {
+          f = $0; sub(/^ > [^(]*\(/, "", f); sub(/\+0x[0-9a-f]+\).*$/, "", f)
+          if (f ~ /^(internal\/runtime\/syscall|syscall\.|runtime\.(usleep|futex|nanosleep|osyield))/) next
+          if (k < 8) { st = st (k ? " < " : "") f; k++ }
+        }
+        END { if (st != "") c[st]++; for (s in c) print c[s] "\t" s }' "$out" | sort -rn | head -8
+      rm -f -- "$out"
+    done
+  done
+fi
