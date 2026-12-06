@@ -61,7 +61,7 @@ for run in cold warm; do
   ops=$(awk '$1 == "ops" { print $2 }' "$out")
   perf script -i "$data" -F comm,tid,ip,sym 2>/dev/null | awk -v depth="$DEPTH" '
     function flush() { if (st != "") c[st]++; st = ""; k = 0 }
-    /^[^ \t]/ { flush(); next }
+    !/^\t/ { flush(); next }
     NF >= 2 { if (k < depth) { st = (k ? st ";" : "") $2; k++ } }
     END { flush(); for (s in c) print c[s], s }' >"$WD/fold.$run"
   tot=$(awk '{ s += $1 } END { print s + 0 }' "$WD/fold.$run")
