@@ -273,7 +273,7 @@ func writeMetaLockSeqs(f *os.File, commitSeq, compactSeq uint64) {
 // hostlockdown.Apply() seals unbound opens. Read-only workspaces open an
 // existing lock file O_RDONLY without creating one when absent.
 func (w *Workspace) openMetaLock() error {
-	if w.single != "" {
+	if w.volatileMeta() {
 		return nil
 	}
 	metaDir := w.metaLockHost.rootDir()
@@ -312,7 +312,7 @@ func (w *Workspace) tryOpenMetaLockReadOnlyLocked() *os.File {
 	if lf := w.metaLock.Load(); lf != nil {
 		return lf
 	}
-	if w.single != "" || w.closingAtomic.Load() {
+	if w.volatileMeta() || w.closingAtomic.Load() {
 		return nil
 	}
 	f, err := w.metaLockHost.openChildAt(w.metaLockHost.rootDir(), MetaLockFileName, os.O_RDONLY, 0)
@@ -455,9 +455,9 @@ func (w *Workspace) flushLoop() {
 // nothing when no record changed. Callers wait for any flush in progress, so a
 // Sync that returns covers every mutation that completed before the call.
 func (w *Workspace) flushMeta() error {
-	if w.readOnly || w.single != "" {
-		// A single-file workspace owns no directory, so it keeps its metadata
-		// in memory and never writes .gvx_meta.
+	if w.readOnly || w.volatileMeta() {
+		// A single-file or host metadata workspace keeps its metadata in
+		// memory and never writes .gvx_meta.
 		return nil
 	}
 	w.flushMu.Lock()
@@ -491,7 +491,7 @@ func (w *Workspace) withMetaExclusiveLocked(fn func(lf *os.File) error) error {
 		return os.ErrClosed
 	}
 	lf := w.metaLock.Load()
-	if !w.readOnly && w.single == "" && lf == nil {
+	if !w.readOnly && !w.volatileMeta() && lf == nil {
 		return os.ErrClosed
 	}
 	if lf != nil {
@@ -507,7 +507,7 @@ func (w *Workspace) withMetaExclusiveLocked(fn func(lf *os.File) error) error {
 // workspace while issuing no hostBackend calls when the lock sequence header
 // is unchanged. Callers hold w.flushMu and an exclusive lock on lf.
 func (w *Workspace) syncMetaIfChangedLocked(lf *os.File) error {
-	if w.single != "" {
+	if w.volatileMeta() {
 		return nil
 	}
 	if lf != nil {
@@ -526,7 +526,7 @@ func (w *Workspace) syncMetaIfChangedLocked(lf *os.File) error {
 // flushMetaLocked persists pending metadata mutations to disk. Callers hold
 // w.flushMu and an exclusive lock on lf (when lf != nil).
 func (w *Workspace) flushMetaLocked(lf *os.File) error {
-	if w.readOnly || w.single != "" {
+	if w.readOnly || w.volatileMeta() {
 		return nil
 	}
 	if w.meta.pending() == 0 {
@@ -736,7 +736,7 @@ func (w *Workspace) reloadMetaFromDiskLocked(forWrite bool) error {
 // open, the unchanged fast path reads the 16-byte sequence header without
 // taking w.flushMu or making any hostBackend call.
 func (w *Workspace) maybeRefreshMeta(force bool) {
-	if w == nil || w.single != "" || w.closingAtomic.Load() {
+	if w == nil || w.volatileMeta() || w.closingAtomic.Load() {
 		return
 	}
 	if lf := w.metaLock.Load(); lf != nil {
@@ -754,7 +754,7 @@ func (w *Workspace) maybeRefreshMeta(force bool) {
 }
 
 func (w *Workspace) refreshMetaSlow() {
-	if w.closingAtomic.Load() {
+	if w.volatileMeta() || w.closingAtomic.Load() {
 		return
 	}
 	w.flushMu.Lock()

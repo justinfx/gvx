@@ -211,6 +211,9 @@ func defaultPerm(info hostInfo) uint32 {
 // effectiveAttr layers the .gvx_meta record over the host metadata. The file
 // type always comes from the host so a stale record cannot change the type.
 func (w *Workspace) effectiveAttr(rel string, info hostInfo) POSIXAttr {
+	if w.hostMeta {
+		return w.hostAttr(rel, info)
+	}
 	var typ uint32
 	switch info.kind {
 	case hostKindDir:
@@ -309,6 +312,9 @@ func (w *Workspace) lookupProbeLocked(rel string) (entry, hostProbe, error) {
 // .gvx_meta over a host symbolic link while always keeping S_IFLNK | 0777 and
 // the target string read from the host OS.
 func (w *Workspace) effectiveSymlinkAttr(rel string, info hostInfo, target string) POSIXAttr {
+	if w.hostMeta {
+		return POSIXAttr{Mode: linux.S_IFLNK | 0o777, Symlink: target, UID: info.uid, GID: info.gid}
+	}
 	a := POSIXAttr{
 		Mode:    linux.S_IFLNK | 0o777,
 		Symlink: target,
