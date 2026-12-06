@@ -74,10 +74,14 @@ Updated 2026-12-06.
 - Full phase5 at ca01f419 (measured, KVM, REPS=3, 10k files; NFS about 2x slower than earlier runs: host create 35.0 s vs 18.5 s). Ratios to the host, docker / gvx / gvx-patched: create 0.93 / 1.26 / 1.45; stat 1.06 / 1.02 / 1.12; scandir+lstat 0.92 / 4.0 / 13.5; unlink 0.95 / 1.40 / 1.41; seq write and read equal (patched read 97 vs 107 MB/s); warm walk 5.3 / 5.7 / 6.1; cold go build 1.13 / 1.94 / 1.92. Docker's warm walk is now as slow as gvx, so the walk cost is not gvx-specific.
 - Patched scandir+lstat is not a regression (measured, alternating 1811e076 and ca01f419: 6.5 and 1.9 s vs 4.3 and 5.8 s). It tracks NFS latency: 1.9 to 7.1 s for 10k entries against 0.26 to 0.53 s on the host, about +0.2 to 0.6 ms per entry. Impact: `ls -l` of a 10k directory takes seconds. Likely one attribute RPC per entry where the host gets attributes in bulk from the listing (inference). Candidate patch, not low-hanging.
 
+- NFS RPCs per file at bf9210e8 (measured, phase5c, N=1000, REPS=2). Host create: LOOKUP + CREATE; host create_excl: CREATE + SETATTR. gvx and gvx-patched create: CREATE + SETATTR + GETATTR, so create-lookup removed the LOOKUP and one GETATTR is left, from the fstat after the create (source, `finishCreateLocked`). Unlink: host REMOVE only; gvx REMOVE plus 0.3 to 0.5 GETATTR or LOOKUP. Scandir+lstat: host 0 RPCs per entry; gvx 0.17 to 0.19, patched 0.09 to 0.11 GETATTR, so the earlier one-RPC-per-entry inference was wrong and most of the 2 to 7 s is unexplained.
+- `hostfs-create-lookup` now reads the new file's metadata with statx AT_STATX_DONT_SYNC (Linux), expected to drop the create GETATTR. To measure with phase5c.
+
 ## Next tasks, in order
 
-1. Squash test-fix commits on feature branches before upstream PRs.
-2. Optional: bulk attributes for guest listings on NFS (patched scandir 4 to 14x the host).
+1. Measure the create GETATTR fix (phase5c), then unlink's extra GETATTR/LOOKUP, then the scandir cost.
+2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
+3. Optional: bulk attributes for guest listings on NFS (patched scandir 4 to 14x the host).
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
