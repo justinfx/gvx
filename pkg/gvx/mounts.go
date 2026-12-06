@@ -543,8 +543,8 @@ func ParseMount(spec string) (Mount, error) {
 			return Mount{}, fmt.Errorf("gvx: invalid mount %q: symlinks applies to directory bind mounts and hostfs volumes only", spec)
 		}
 	}
-	if hasMetadata && kind != MountBind {
-		return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata applies to directory bind mounts only", spec)
+	if hasMetadata && kind != MountBind && !(kind == MountOverlay && MountDriver(driver) == DriverHostfs) {
+		return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata applies to directory bind mounts and overlays with driver=hostfs only", spec)
 	}
 	if hasMetadata && metadata == string(MetadataHost) && hasSymlinks && SymlinkMode(symlinks) != SymlinkHost {
 		return Mount{}, fmt.Errorf("gvx: invalid mount %q: metadata=host cannot be combined with symlinks=%s", spec, symlinks)
@@ -1084,8 +1084,8 @@ func (m Mount) validate() error {
 		if err := checkMetadataModeHost(m.Metadata); err != nil {
 			return err
 		}
-		if m.Kind != MountBind {
-			return errors.New("Metadata applies to directory bind mounts only")
+		if m.Kind != MountBind && !(m.Kind == MountOverlay && m.Driver == DriverHostfs) {
+			return errors.New("Metadata applies to directory bind mounts and overlays with Driver hostfs only")
 		}
 		if err := checkMetadataHostCombination(m.Metadata, m.MetaDir, m.SymlinkMode); err != nil {
 			return err
@@ -1735,9 +1735,14 @@ func (s *Sandbox) openMountsWithMode(forRestore bool) error {
 			if isFile {
 				return fmt.Errorf("gvx: overlay lower %q of %s is a file: it must be a directory: %w", hostPath, m.GuestPath, ErrInvalidConfig)
 			}
+			var lowerSymMode hostfs.SymlinkMode
+			if m.SymlinkMode != "" {
+				lowerSymMode = hostfsSymlinkMode(m.SymlinkMode)
+			}
 			ws, err := hostfs.OpenWorkspaceWithOptions(hostPath, hostfs.OpenOptions{
 				ReadOnly:    true,
-				SymlinkMode: hostfsSymlinkMode(m.SymlinkMode),
+				SymlinkMode: lowerSymMode,
+				Metadata:    hostfsMetadataMode(m.Metadata),
 			})
 			if err != nil {
 				return fmt.Errorf("gvx: open overlay lower of %s from %q: %w", m.GuestPath, hostPath, err)

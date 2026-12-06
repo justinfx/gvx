@@ -18,6 +18,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -41,7 +42,14 @@ func TestParseMountOverlayHostLower(t *testing.T) {
 	if got, err = ParseMount("type=overlay,src=/host/tree,dst=/mnt/tree,driver=hostfs,symlinks=contained"); err != nil || got.SymlinkMode != SymlinkContained {
 		t.Fatalf("ParseMount(symlinks) = %+v, %v", got, err)
 	}
+	if runtime.GOOS == "linux" {
+		if got, err = ParseMount("type=overlay,src=/host/tree,dst=/mnt/tree,driver=hostfs,symlinks=host,metadata=host"); err != nil || got.Metadata != MetadataHost || got.SymlinkMode != SymlinkHost {
+			t.Fatalf("ParseMount(metadata=host) = %+v, %v", got, err)
+		}
+	}
 	for _, spec := range []string{
+		"type=overlay,src=base-vol,dst=/mnt/tree,metadata=host",
+		"type=overlay,src=/imgs/base.ext4,dst=/mnt/tree,metadata=host",
 		"type=overlay,src=base-vol,dst=/mnt/tree,driver=hostfs",
 		"type=overlay,src=/imgs/base.ext4,dst=/mnt/tree,symlinks=contained",
 		"type=overlay,src=base-vol,dst=/mnt/tree,symlinks=contained",
@@ -184,5 +192,71 @@ func TestOverlayHostLowerReadsHostAndKeepsWritesInUpper(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".gvx") {
 			t.Fatalf("host directory gained %q", e.Name())
 		}
+	}
+}
+
+// TestOverlayHostLowerMetadataHost checks that metadata=host on the lower
+// layer shows the host owner of a file that hostfs has no record of.
+func TestOverlayHostLowerMetadataHost(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("metadata=host is Linux only")
+	}
+	host := t.TempDir()
+	if err := os.WriteFile(filepath.Join(host, "f"), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		OCICacheDir: filepath.Join(t.TempDir(), "cache"),
+		Mounts:      []Mount{{Kind: MountOverlay, Driver: DriverHostfs, HostPath: host, GuestPath: "/data", Metadata: MetadataHost}},
+	}
+	if err := cfg.normalizeWithMode(true); err != nil {
+		t.Fatalf("normalizeWithMode: %v", err)
+	}
+	sb := &Sandbox{cfg: cfg}
+	if err := sb.openMounts(); err != nil {
+		t.Fatalf("openMounts: %v", err)
+	}
+	defer sb.closeMounts()
+	if sb.mounts[0].workspace == nil || !sb.mounts[0].workspace.ReadOnly() {
+		t.Fatal("overlay lower workspace missing or writable")
+	}
+	mf := newTestMemoryFile(t, "overlay-host-lower-meta")
+	sb.memFile = mf
+	sb.attachChunkMemory()
+	clock := &ktime.SyntheticClock{}
+	creds := auth.NewRootCredentials(auth.NewRootUserNamespace())
+	sctx := newTestSentryContext(t, mf, clock, creds)
+	vfsObj := &vfs.VirtualFilesystem{}
+	if err := vfsObj.Init(sctx); err != nil {
+		t.Fatalf("vfs.Init: %v", err)
+	}
+	defer vfsObj.Release(sctx)
+	if err := registerKernelVFS(vfsObj, nil); err != nil {
+		t.Fatalf("registerKernelVFS: %v", err)
+	}
+	mntns, err := vfsObj.NewMountNamespace(sctx, creds, "", "tmpfs", &vfs.MountOptions{}, nil)
+	if err != nil {
+		t.Fatalf("NewMountNamespace: %v", err)
+	}
+	defer mntns.DecRef(sctx)
+	sctx = vfs.WithMountNamespace(sctx, mntns)
+	root := mntns.Root(sctx)
+	defer root.DecRef(sctx)
+	mountSubfs := func(target, fsName string, opts *vfs.MountOptions) error {
+		pop := vfs.PathOperation{Root: root, Start: root, Path: makeFPath(target)}
+		_, mErr := vfsObj.MountAt(sctx, creds, "", &pop, fsName, opts)
+		return mErr
+	}
+	sharedRO := make(map[*ext4lite.Volume]sharedExt4FS)
+	if err := sb.mountUserMount(sctx, vfsObj, creds, root, sb.mounts[0], mountSubfs, sharedRO); err != nil {
+		t.Fatalf("mountUserMount: %v", err)
+	}
+	pop := vfs.PathOperation{Root: root, Start: root, Path: makeFPath("/data/f")}
+	st, err := vfsObj.StatAt(sctx, creds, &pop, &vfs.StatOptions{Mask: linux.STATX_MODE | linux.STATX_UID | linux.STATX_GID})
+	if err != nil {
+		t.Fatalf("StatAt: %v", err)
+	}
+	if int(st.UID) != os.Getuid() || int(st.GID) != os.Getgid() || st.Mode&0o777 != 0o640 {
+		t.Fatalf("stat = uid %d gid %d mode %o, want host %d %d 640", st.UID, st.GID, st.Mode&0o777, os.Getuid(), os.Getgid())
 	}
 }
