@@ -18,6 +18,8 @@
 #
 # Each R row also gives the host syscall time per op (strace -c seconds),
 # and each T row the guest wall time per op, traced and untraced.
+# STRACE_WALL=1 times syscalls in wall time (strace -w), so time a syscall
+# spends asleep in the kernel counts too; the default is CPU time.
 # MODES picks the modes (default: create list scandir lstat unlink walk).
 #
 # For walk, N is the number of entries visited (counted in the guest).
@@ -96,7 +98,7 @@ trace() {
   out=$(mktemp "$WD/.strace.XXXXXX")
   mapfile -t cmd < <(run_cmd "$rt")
   local res ops wall
-  res=$(strace -f -c -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1)
+  res=$(strace -f -c ${STRACE_WALL:+-w} -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1)
   ops=$(awk '$1 == "ops" { print $2 }' <<<"$res")
   wall=$(awk '$1 == "wall_us" { print $2 }' <<<"$res")
   [ -n "$ops" ] || echo "WARN: $rt $mode n=$n: loop printed no op count" >&2
