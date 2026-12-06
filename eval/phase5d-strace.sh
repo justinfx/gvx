@@ -21,6 +21,7 @@
 # STRACE_WALL=1 times syscalls in wall time (strace -w), so time a syscall
 # spends asleep in the kernel counts too; the default is CPU time.
 # MODES picks the modes (default: create list scandir lstat unlink walk).
+# SYNC_BEFORE=1 runs sync between create and the listing modes.
 #
 # For walk, N is the number of entries visited (counted in the guest).
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -144,9 +145,12 @@ for rt in $RUNTIMES; do
   # The other modes need the files, so create always runs.
   main=$(trace "$rt" create "$d" "$N")
   has create && report "$rt" create "$base" "$main"
+  # SYNC_BEFORE=1 flushes dirty host pages before the listing modes, to test
+  # whether the first stat of each file waits on writeback.
+  [ "${SYNC_BEFORE:-0}" = 1 ] && sync
   for m in list scandir lstat; do
     has "$m" || continue
-        # TRACE_FIRST=1 traces the cold run instead of the second one.
+    # TRACE_FIRST=1 traces the cold run instead of the second one.
     if [ "${TRACE_FIRST:-0}" = 1 ]; then
       main=$(trace "$rt" "$m" "$d" "$N")
       plain=$(untraced "$rt" "$m" "$d" "$N")
