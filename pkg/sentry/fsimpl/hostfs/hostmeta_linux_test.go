@@ -425,8 +425,16 @@ func TestHostMetaCreateStripsSetID(t *testing.T) {
 	if err := e.vfsObj.MkdirAt(e.ctx, e.creds, e.pop("d"), &vfs.MkdirOptions{Mode: 0o6755}); err != nil {
 		t.Fatal(err)
 	}
+	// mkdir(2) ignores S_ISGID in mode unless the parent is setgid, as on
+	// Linux; chmod sets it on a directory.
+	if got := hostPerm(t, e.host("d")); got != 0o755 {
+		t.Errorf("dir mode = %o, want 755", got)
+	}
+	if err := e.vfsObj.SetStatAt(e.ctx, e.creds, e.pop("d"), &vfs.SetStatOptions{Stat: linux.Statx{Mask: linux.STATX_MODE, Mode: 0o6755}}); err != nil {
+		t.Fatal(err)
+	}
 	if got := hostPerm(t, e.host("d")); got != 0o2755 {
-		t.Errorf("dir mode = %o, want 2755", got)
+		t.Errorf("dir mode after chmod 6755 = %o, want 2755", got)
 	}
 }
 
@@ -494,7 +502,8 @@ func TestHostMetaSetgidDirInheritance(t *testing.T) {
 		if err := os.Chown(dir+"/g", -1, g2); err != nil {
 			t.Skipf("chown to group %d: %v", g2, err)
 		}
-		if err := os.Chmod(dir+"/g", 0o2775); err != nil {
+		// os.Chmod needs os.ModeSetgid; a numeric 0o2000 is not the setgid bit.
+		if err := unix.Chmod(dir+"/g", 0o2775); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -825,7 +834,8 @@ func TestHostMetaXattrs(t *testing.T) {
 	if err := e.vfsObj.MknodAt(e.ctx, e.creds, e.pop("p"), &vfs.MknodOptions{Mode: linux.S_IFIFO | 0o644}); err != nil {
 		t.Fatal(err)
 	}
-	wantErrno(t, "set user.k on a FIFO", e.vfsObj.SetXattrAt(e.ctx, e.creds, e.pop("p"), &vfs.SetXattrOptions{Name: "user.k", Value: "v"}), linuxerr.EOPNOTSUPP)
+	// Linux refuses user.* xattrs on special files with EPERM.
+	wantErrno(t, "set user.k on a FIFO", e.vfsObj.SetXattrAt(e.ctx, e.creds, e.pop("p"), &vfs.SetXattrOptions{Name: "user.k", Value: "v"}), linuxerr.EPERM)
 	for _, k := range e.ws.meta.keys() {
 		if r := e.ws.meta.get(k); r != nil && len(r.attr.Xattrs) != 0 {
 			t.Errorf("metadata table holds xattrs for %v", k)
