@@ -75,11 +75,11 @@ Updated 2026-12-06.
 - Patched scandir+lstat is not a regression (measured, alternating 1811e076 and ca01f419: 6.5 and 1.9 s vs 4.3 and 5.8 s). It tracks NFS latency: 1.9 to 7.1 s for 10k entries against 0.26 to 0.53 s on the host, about +0.2 to 0.6 ms per entry. Impact: `ls -l` of a 10k directory takes seconds. Likely one attribute RPC per entry where the host gets attributes in bulk from the listing (inference). Candidate patch, not low-hanging.
 
 - NFS RPCs per file at bf9210e8 (measured, phase5c, N=1000, REPS=2). Host create: LOOKUP + CREATE; host create_excl: CREATE + SETATTR. gvx and gvx-patched create: CREATE + SETATTR + GETATTR, so create-lookup removed the LOOKUP and one GETATTR is left, from the fstat after the create (source, `finishCreateLocked`). Unlink: host REMOVE only; gvx REMOVE plus 0.3 to 0.5 GETATTR or LOOKUP. Scandir+lstat: host 0 RPCs per entry; gvx 0.17 to 0.19, patched 0.09 to 0.11 GETATTR, so the earlier one-RPC-per-entry inference was wrong and most of the 2 to 7 s is unexplained.
-- `hostfs-create-lookup` now reads the new file's metadata with statx AT_STATX_DONT_SYNC (Linux), expected to drop the create GETATTR. To measure with phase5c.
+- `hostfs-create-lookup` now reads the new file's metadata with statx AT_STATX_DONT_SYNC (Linux), which dropped the create GETATTR (measured, phase5c at d35ff046, REPS=2): gvx and gvx-patched create are CREATE + SETATTR, 2 RPCs, the same as the host's exclusive create.
 
 ## Next tasks, in order
 
-1. Measure the create GETATTR fix (phase5c), then unlink's extra GETATTR/LOOKUP, then the scandir cost.
+1. Unlink's extra GETATTR/LOOKUP, then the scandir cost.
 2. Hold squash and PRs until the perf items are settled; then squash test-fix commits on feature branches before upstream PRs.
 3. Optional: bulk attributes for guest listings on NFS (patched scandir 4 to 14x the host).
 
