@@ -75,6 +75,21 @@ Sockets, FIFOs, and device nodes create empty host placeholders with `.gvx_meta`
 - **Containment across `rename` and `RENAME_EXCHANGE`**: `hostfs` verifies host symlinks and directories under `.gvx_meta.lock` before moving them. Directories holding unsafe hidden or shadowed host symlinks fail with `EACCES`. In `SymlinkHost` mode, directories holding absolute host symlinks move without demotion. Visible host symlinks that cannot stay contained at the destination demote durably to `.gvx_meta` before unlinking the host link.
 - **Metadata and inspection**: Host symlinks store optional `uid`, `gid`, and extended attributes in identity-keyed `.gvx_meta` records while reading target strings from the host OS. `Workspace.VirtualSymlinks()` and `VirtualSymlinksAt(metaPath, workspaceDir)` return the sorted virtual symbolic links in `.gvx_meta`.
 
+### 2.7 Host Metadata Mode
+
+`OpenOptions.Metadata` (`Mount.Metadata`, `Config.WorkspaceMetadata`, or `--mount ...,metadata=virtual|host`) selects where file ownership and modes live. `virtual` is the default and keeps them in `.gvx_meta`. `host` is opt-in and Linux only. The host file is then the source of truth: the guest sees the host mode, uid and gid, and `chmod`, `chgrp` and timestamp changes reach the host file. The mode needs `SymlinkMode` empty or `host`, no `MetaDir`, and a directory mount (not a single file). Anything else is rejected when the mount opens.
+
+- **Creation**: New files and directories get the guest mode, reduced by the umask of the host process. Run the host process with the umask the guest expects, for example `002`. When the host umask removes bits, hostfs repairs the mode with `fchmod(2)` unless the parent directory has a default ACL, which then decides.
+- **Set-id bits**: `S_ISUID` is never created on the host, and `S_ISGID` is dropped on non-directories. Directories keep `S_ISGID`.
+- **Ownership**: `chown` to another uid fails with `EPERM`. `chgrp` goes to the host and succeeds only for groups the host user may use. Run the guest as the host user with `--user=host` (`Config.HostIdentity`). When the guest runs as another non-root user, gvx writes a warning to `Config.Warnings`, because the Sentry then treats the host user's files as another user's.
+- **`chmod` limitation**: `chmod` opens the file and calls `fchmod(2)`, so it fails for a regular file that the host user cannot open for reading or writing, such as mode `0000`.
+- **Special files**: Sockets and FIFOs are placeholders whose mode and owner live only in memory. They reset on remount. Device nodes and whiteouts are not supported.
+- **Extended attributes**: `user.*` on regular files and directories goes to the host with no fallback. Other namespaces and other file kinds return `EOPNOTSUPP`.
+- **Symlinks**: Guest-created symbolic links are created on the host with the target string as given, so use `symlinks=host` to see them and any other host links. Renames skip demotion.
+- **Restore**: A checkpoint records the mode, and restore fails on a mismatch. Restore reseeds the socket and FIFO placeholders.
+- **Security trade-offs**: The guest can create host symbolic links with any target, and host owners and modes become visible to it. Use host metadata for trusted workloads or read-only mounts.
+- **Conflicts**: Nested mounts, and mounts on the same host path, must use the same metadata mode.
+
 ---
 
 ## 3. Component Limits
