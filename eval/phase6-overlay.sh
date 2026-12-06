@@ -35,7 +35,8 @@ case "$SAFE_REAL" in "$NO_WRITE_PREFIX"/*) echo "FATAL: SAFE_TMP resolves inside
 WD="$SAFE_REAL/p6-$(hostname -s)-$$"
 case "$(realpath -m "$WD")" in "$SAFE_REAL"/*) ;; *) echo "FATAL: unsafe WD"; exit 1 ;; esac
 mkdir "$WD" || exit 1
-trap 'rm -rf -- "$WD"' EXIT
+MAIN_PID=$BASHPID
+trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD"' EXIT
 read -r -a TOPS <<<"$MOUNT_ROOTS"
 
 FIX="$WD/fixture"
@@ -63,7 +64,7 @@ if [ -n "$F" ]; then
   r overwrite sh -c "echo guest-v2 >\"$F\" && cat \"$F\""
 fi
 r create sh -c "echo new >\"$L/.p6_new\" && cat \"$L/.p6_new\""
-r new_owner sh -c "stat -c '%u:%g %a' \"$L/.p6_new\"; id -u; id -g"
+r new_owner sh -c "stat -c %u:%g:%a \"$L/.p6_new\"; id -u; id -g"
 r remove_link sh -c "rm \"$K\" && { test -L \"$K\" && echo still-there || echo gone; }"
 r count_after sh -c "ls -A \"$L\" | wc -l"'
 
