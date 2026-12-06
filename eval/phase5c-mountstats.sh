@@ -12,6 +12,7 @@
 # Modes:
 #   create       open(O_CREAT|O_WRONLY), close
 #   create_excl  open(O_CREAT|O_EXCL|O_WRONLY), close
+#   scandir      list the files left by create and lstat each entry
 #   unlink       unlink the files left by create
 #
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -52,6 +53,11 @@ snap() {
 # The loop, run with python3 in every runtime. Args: mode dir n
 LOOP='import os, sys
 mode, d, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+if mode == "scandir":
+    if n:
+        for e in os.scandir(d):
+            e.stat(follow_symlinks=False)
+    sys.exit(0)
 fl = {"create": os.O_CREAT | os.O_WRONLY, "create_excl": os.O_CREAT | os.O_EXCL | os.O_WRONLY}
 for i in range(n):
     p = os.path.join(d, "f%06d" % i)
@@ -92,6 +98,10 @@ for rt in $RUNTIMES; do
       join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
         awk -v rt="$rt" -v m="$mode" -v r="$rep" -v n="$N" '{ printf "R\t%s\t%s\t%s\t%s\t%.2f\n", rt, m, r, $1, ($2 - $3) / n }'
       if [ "$mode" = create ]; then
+        base=$(measure "$rt" scandir "$d" 0)
+        main=$(measure "$rt" scandir "$d" "$N")
+        join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
+          awk -v rt="$rt" -v r="$rep" -v n="$N" '{ printf "R\t%s\tscandir\t%s\t%s\t%.2f\n", rt, r, $1, ($2 - $3) / n }'
         base=$(measure "$rt" unlink "$d" 0)
         main=$(measure "$rt" unlink "$d" "$N")
         join -a1 -a2 -e0 -o 0,1.2,2.2 <(sort <<<"$main") <(sort <<<"$base") | awk 'NF == 3' |
