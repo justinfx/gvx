@@ -116,10 +116,20 @@ trace() {
 }
 
 # untraced runtime mode path n -> guest wall microseconds of the loop
+# NFSSTAT=1 also prints, on stderr, an N row with the host-wide NFSv3 call
+# deltas (/proc/net/rpc/nfs) over the run.
+proc3() { awk '$1 == "proc3" { print $4, $6, $7, $19, $20 }' /proc/net/rpc/nfs; }
 untraced() {
-  local cmd
+  local cmd a b
   mapfile -t cmd < <(run_cmd "$1")
+  [ "${NFSSTAT:-0}" = 1 ] && a=$(proc3)
   "${cmd[@]}" -c "$LOOP" "$2" "$3" "$4" </dev/null 2>&1 | awk '$1 == "wall_us" { print $2 }'
+  if [ "${NFSSTAT:-0}" = 1 ]; then
+    b=$(proc3)
+    awk -v rt="$1" -v m="$2" -v a="$a" -v b="$b" 'BEGIN { split(a, x); split(b, y)
+      printf "N\t%s\t%s\tgetattr=%d\tlookup=%d\taccess=%d\treaddir=%d\treaddirplus=%d\n", rt, m,
+        y[1] - x[1], y[2] - x[2], y[3] - x[3], y[4] - x[4], y[5] - x[5] }' >&2
+  fi
 }
 
 # report runtime mode base main [untraced_us] -> per-op rows above MIN
