@@ -129,10 +129,12 @@ if [ "${DETAIL:-0}" = 1 ]; then
     for mode in create lstat unlink; do
       out=$(mktemp "$WD/.strace.XXXXXX")
       mapfile -t cmd < <(run_cmd "$rt")
-      strace -f -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" 5 </dev/null >/dev/null 2>&1
+      strace -f ${STACKS:+-k} -e trace=statx,newfstatat,openat2,unlinkat -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" 5 </dev/null >/dev/null 2>&1
       echo "=== D $rt $mode: calls naming the files, then fd-only statx count ==="
       sed -e "s#$d#<d>#g" -e "s#$WD#<wd>#g" "$out" | grep -E 'f00000[0-4]' | sed -E 's/^[0-9]+ +//'
       echo "fd-only statx: $(grep -c 'AT_EMPTY_PATH' "$out")"
+      echo "--- last 3 fd-only statx (with stacks when STACKS=1) ---"
+      awk '/^[0-9]+ / { p = /statx\(/ && /AT_EMPTY_PATH/ } p' "$out" | sed -E 's/^[0-9]+ +//; s/\{stx_mask.*/.../' | tail -60
       rm -f -- "$out"
     done
   done
