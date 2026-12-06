@@ -174,7 +174,10 @@ func parseDirents(dirfd int, buf []byte, out []hostDirEntry) ([]hostDirEntry, er
 		}
 		kind, ok := direntKind(rec[direntTypeOffset])
 		if !ok {
-			info, serr := lstatatInfo(dirfd, name)
+			// The type and inode number of a file never change, so the
+			// client attribute cache answers as well as the server, and
+			// an NFSv3 listing does not wait on one round trip per entry.
+			info, serr := direntStat(dirfd, name)
 			if errors.Is(serr, unix.ENOENT) {
 				// The entry vanished after the listing: a concurrent unlink.
 				continue
@@ -189,6 +192,10 @@ func parseDirents(dirfd int, buf []byte, out []hostDirEntry) ([]hostDirEntry, er
 	}
 	return out, nil
 }
+
+// direntStat reads the type of an entry whose record leaves it unknown.
+// Tests replace it to count the calls.
+var direntStat = lstatatCachedInfo
 
 // direntKind maps the d_type field of a directory record. It reports false for
 // DT_UNKNOWN, where only a stat gives the type.
