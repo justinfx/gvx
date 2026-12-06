@@ -377,3 +377,18 @@ Expected size: about 150 lines of non-test code, 350 lines of tests.
 - Keep `O_EXCL`; the residual SETATTR is accepted.
 - `mkdir` optimisation and the post-`mkdir` create-first flag: out of scope for this patch.
 - Order of work: after hostfs-absolute-symlinks.
+
+## Revision after measurement (2026-12-06)
+
+Measured on the test host (KVM, NFSv3, default mount):
+
+- `/proc/self/mountstats` (phase5c): host create is LOOKUP + CREATE (2 RPCs). gvx create is LOOKUP + CREATE + SETATTR + GETATTR (4), not the 3 that section 2 predicted. gvx unlink is REMOVE plus 0.07 to 0.21 GETATTR and 0 to 0.32 LOOKUP.
+- strace (phase5d), host system calls per guest create: `statx` 3.0, `fstat` 1.0, `fcntl` 3.0, `openat2` 1.0. Per unlink: `statx` 2.95 to 3.9.
+- `hostBackend` calls (`TestProfileHostCallsPerOp`, both metadata modes): create 5 (`lstatAt` 3, `openChildAt` 1, `fstat` 1); unlink 4 (`lstatAt` 3, `unlinkAt` 1). Stacks confirm rows 2, 3 and 4 of section 2 and rows 1 to 3 of section 3.
+
+Changes to scope:
+
+- Follow-ups C (drop the second `fstat` on create) and D (no forced parent revalidation after create and unlink) move into this patch. The extra GETATTR per create is the likely cost of the post-create `statx` by descriptor after SETATTR invalidated the cached attributes (inference); C removes that call.
+- Order of commits: D, U, C, A, B. Each commit adds a `countingHost` assertion for its saving, so a regression shows in unit tests.
+- Targets (backend calls per op, steady state): create 5 to 2 (`openChildAt`, plus `lstatAt` only when the create-first hint is off); unlink 4 to 2 (`lstatAt` of the name, `unlinkAt`).
+- Verification: phase5d (system calls), phase5c (RPCs), then phase5 with `NFILES=2000 REPS=1` for a quick check and the full run at the end.
