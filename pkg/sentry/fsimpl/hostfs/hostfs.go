@@ -353,7 +353,9 @@ type OpenOptions struct {
 	// SymlinkMode selects how guest-created symbolic links are stored. Empty
 	// defaults to SymlinkVirtual. SymlinkContained materializes eligible
 	// relative symlinks on Unix hosts and falls back to virtual records for
-	// non-eligible targets and on Windows. Unsupported for single-file mounts.
+	// non-eligible targets and on Windows. SymlinkHost also shows every host
+	// symbolic link with its host target; Linux only. Unsupported for
+	// single-file mounts.
 	SymlinkMode SymlinkMode
 
 	// RestoreMode preserves unlinked ephemeral backing files during startup so
@@ -522,6 +524,9 @@ func resolveExternalMetaDir(hostAbs, metaDir string) (string, error) {
 func openWorkspace(hostPath string, readOnly bool, opts workspaceOptions) (*Workspace, error) {
 	if _, err := parseSymlinkMode(opts.symlinkMode); err != nil {
 		return nil, err
+	}
+	if opts.symlinkMode == SymlinkHost && runtime.GOOS != "linux" {
+		return nil, fmt.Errorf("hostfs: SymlinkMode %q is supported on Linux hosts only", SymlinkHost)
 	}
 	absPath, err := filepath.Abs(hostPath)
 	if err != nil {

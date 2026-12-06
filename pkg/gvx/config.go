@@ -425,7 +425,7 @@ type Config struct {
 
 	// WorkspaceSymlinkMode selects how hostfs stores guest-created symbolic
 	// links inside WorkspacePath. Valid only when WorkspacePath is set. Empty
-	// defaults to SymlinkVirtual.
+	// defaults to SymlinkVirtual. SymlinkHost is Linux only.
 	WorkspaceSymlinkMode SymlinkMode
 
 	// Mounts lists extra guest mounts: bind mounts of host directories, named
