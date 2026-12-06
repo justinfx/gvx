@@ -10,10 +10,15 @@
 #
 # Modes:
 #   list    os.listdir once on the flat directory of N files (per entry)
+#   scandir os.scandir + lstat of each entry, as phase5c scandir (per entry)
 #   lstat   os.lstat on N existing files in a flat directory
 #   walk    os.walk + lstat of every entry under $WALK_ROOT (read only), once
 #   create  open(O_CREAT|O_WRONLY), close
 #   unlink  unlink the files left by create
+#
+# Each R row also gives the host syscall time per op (strace -c seconds),
+# and each T row the guest wall time per op, traced and untraced.
+# MODES picks the modes (default: create list scandir lstat unlink walk).
 #
 # For walk, N is the number of entries visited (counted in the guest).
 # Writes only in a fresh directory under the tmp allocation, removed at exit.
@@ -40,10 +45,16 @@ trap 'rm -rf -- "$WD"' EXIT
 
 # The loop, run with python3 in every runtime. Args: mode dir n.
 # Prints the number of operations done.
-LOOP='import os, sys
+LOOP='import os, sys, time
 mode, d, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
 done = 0
-if mode == "list":
+t0 = time.monotonic()
+if mode == "scandir":
+    if n:
+        for e in os.scandir(d):
+            e.stat(follow_symlinks=False)
+            done += 1
+elif mode == "list":
     if n:
         done = len(os.listdir(d))
 elif mode == "walk":
@@ -63,7 +74,8 @@ else:
         else:
             os.close(os.open(p, fl, 0o644))
         done += 1
-print("ops", done)'
+print("ops", done)
+print("wall_us", int((time.monotonic() - t0) * 1e6))'
 
 run_cmd() { # runtime -> command words on stdout, one per line
   # Only $WD/<runtime> is mounted writable; $WALK_ROOT is reached read only
@@ -83,47 +95,69 @@ trace() {
   local rt=$1 mode=$2 d=$3 n=$4 out cmd
   out=$(mktemp "$WD/.strace.XXXXXX")
   mapfile -t cmd < <(run_cmd "$rt")
-  local ops
-  ops=$(strace -f -c -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1 |
-    awk '$1 == "ops" { print $2 }')
+  local res ops wall
+  res=$(strace -f -c -o "$out" "${cmd[@]}" -c "$LOOP" "$mode" "$d" "$n" </dev/null 2>&1)
+  ops=$(awk '$1 == "ops" { print $2 }' <<<"$res")
+  wall=$(awk '$1 == "wall_us" { print $2 }' <<<"$res")
   [ -n "$ops" ] || echo "WARN: $rt $mode n=$n: loop printed no op count" >&2
-  echo "_ops ${ops:-0}"
+  echo "_ops ${ops:-0} ${wall:-0}"
   # strace -c rows: % time, seconds, usecs/call, calls, [errors], syscall
-  awk '$1 ~ /^[0-9.]+$/ && $NF != "total" && NF >= 5 { print $NF, $4 }' "$out"
+  awk '$1 ~ /^[0-9.]+$/ && $NF != "total" && NF >= 5 { printf "%s %s %.0f\n", $NF, $4, $2 * 1e6 }' "$out"
   rm -f -- "$out"
 }
 
-# report runtime mode base main -> per-op rows above MIN
+# untraced runtime mode path n -> guest wall microseconds of the loop
+untraced() {
+  local cmd
+  mapfile -t cmd < <(run_cmd "$1")
+  "${cmd[@]}" -c "$LOOP" "$2" "$3" "$4" </dev/null 2>&1 | awk '$1 == "wall_us" { print $2 }'
+}
+
+# report runtime mode base main [untraced_us] -> per-op rows above MIN
 report() {
-  local rt=$1 mode=$2 base=$3 main=$4 ops
+  local rt=$1 mode=$2 base=$3 main=$4 plain=${5:-0} ops wall
   ops=$(awk '$1 == "_ops" { print $2 }' <<<"$main")
+  wall=$(awk '$1 == "_ops" { print $3 }' <<<"$main")
   [ "${ops:-0}" -gt 0 ] || { echo "WARN: $rt $mode: no ops"; return; }
-  join -a1 -a2 -e0 -o 0,1.2,2.2 <(grep -v '^_ops' <<<"$main" | sort) <(grep -v '^_ops' <<<"$base" | sort) |
-    awk -v rt="$rt" -v m="$mode" -v n="$ops" -v min="$MIN" '
-      NF == 3 { d = ($2 - $3) / n; tot += d; if (d >= min || d <= -min) printf "R\t%s\t%s\t%s\t%.2f\n", rt, m, $1, d }
-      END { printf "T\t%s\t%s\tops=%d\t%.2f\n", rt, m, n, tot }'
+  join -a1 -a2 -e0 -o 0,1.2,2.2,1.3,2.3 <(grep -v '^_ops' <<<"$main" | sort) <(grep -v '^_ops' <<<"$base" | sort) |
+    awk -v rt="$rt" -v m="$mode" -v n="$ops" -v min="$MIN" -v wall="$wall" -v plain="$plain" '
+      NF == 5 { d = ($2 - $3) / n; u = ($4 - $5) / n; tot += d; tu += u
+        if (d >= min || d <= -min) printf "R\t%s\t%s\t%s\t%.2f\t%.1f\n", rt, m, $1, d, u }
+      END { printf "T\t%s\t%s\tops=%d\t%.2f\t%.1f\twall_traced=%.1f\twall=%.1f\n", rt, m, n, tot, tu, wall / n, plain / n }'
 }
 
 case "$WALK_ROOT" in "$TOOL_MOUNT"/*) ;; *) echo "FATAL: WALK_ROOT must be under TOOL_MOUNT"; exit 1 ;; esac
 echo "WD=$WD N=$N MIN=$MIN RUNTIMES=$RUNTIMES WALK_ROOT=$WALK_ROOT"
 strace -V | head -1
-echo "Columns: R runtime mode syscall per_op (N run minus N=0 run, divided by ops; |per_op| >= MIN)"
-echo "         T runtime mode ops total_syscalls_per_op"
+echo "Columns: R runtime mode syscall per_op us_per_op (N run minus N=0 run, divided by ops; |per_op| >= MIN)"
+echo "         T runtime mode ops syscalls_per_op syscall_us_per_op wall_traced=us/op wall=us/op (guest loop, untraced)"
+echo "         syscall us is strace -c time summed over threads; wall is the guest loop only"
 
+MODES=${MODES:-create list scandir lstat unlink walk}
+has() { [[ " $MODES " == *" $1 "* ]]; }
 for rt in $RUNTIMES; do
   d="$WD/$rt"; mkdir "$d"
   base=$(trace "$rt" create "$d" 0)
+  # The other modes need the files, so create always runs.
   main=$(trace "$rt" create "$d" "$N")
-  report "$rt" create "$base" "$main"
-  main=$(trace "$rt" list "$d" "$N")
-  report "$rt" list "$base" "$main"
-  main=$(trace "$rt" lstat "$d" "$N")
-  report "$rt" lstat "$base" "$main"
-  main=$(trace "$rt" unlink "$d" "$N")
-  report "$rt" unlink "$base" "$main"
-  base=$(trace "$rt" walk "$WALK_ROOT" 0)
-  main=$(trace "$rt" walk "$WALK_ROOT" 1)
-  report "$rt" walk "$base" "$main"
+  has create && report "$rt" create "$base" "$main"
+  for m in list scandir lstat; do
+    has "$m" || continue
+    # The untraced run goes first, so both see the same client cache state
+    # as far as one earlier pass allows.
+    plain=$(untraced "$rt" "$m" "$d" "$N")
+    main=$(trace "$rt" "$m" "$d" "$N")
+    report "$rt" "$m" "$base" "$main" "$plain"
+  done
+  if has unlink; then
+    main=$(trace "$rt" unlink "$d" "$N")
+    report "$rt" unlink "$base" "$main"
+  fi
+  if has walk; then
+    base=$(trace "$rt" walk "$WALK_ROOT" 0)
+    main=$(trace "$rt" walk "$WALK_ROOT" 1)
+    report "$rt" walk "$base" "$main"
+  fi
 done
 
 # DETAIL=1: group the statx/openat2/unlinkat calls of a DETAIL_N-op create,
