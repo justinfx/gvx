@@ -144,8 +144,14 @@ for rt in $RUNTIMES; do
   has create && report "$rt" create "$base" "$main"
   for m in list scandir lstat; do
     has "$m" || continue
-        plain=$(untraced "$rt" "$m" "$d" "$N")
-    main=$(trace "$rt" "$m" "$d" "$N")
+        # TRACE_FIRST=1 traces the cold run instead of the second one.
+    if [ "${TRACE_FIRST:-0}" = 1 ]; then
+      main=$(trace "$rt" "$m" "$d" "$N")
+      plain=$(untraced "$rt" "$m" "$d" "$N")
+    else
+      plain=$(untraced "$rt" "$m" "$d" "$N")
+      main=$(trace "$rt" "$m" "$d" "$N")
+    fi
     report "$rt" "$m" "$base" "$main" "$plain"
     # A second untraced run after the traced one: the first pays for state
     # the earlier runs left cold, the second shows the warm cost.
