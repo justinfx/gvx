@@ -42,12 +42,15 @@ Updated 2026-12-06.
   - `nanosleep` 0.5 to 8.4 per op: Go scheduler spinning (inference).
   - Earlier phase3/5: warm walk is 2.65x the host on systrap vs 5.97x on KVM, so `auto` choosing KVM may hurt file-heavy jobs.
 
+- phase5 at f13c94b (patched, medians of 3, ms; host / kvm / systrap, measured): create 18539 / 28386 / 28447; stat 4512 / 4929 / 4684; scandir 298 / 505 / 305; unlink 14574 / 19887 / 19823; seq I/O equal; walk_lstat 145 / 846 / 503; go_build_cold 2464 / 5002 / 8122.
+  - create and unlink do not depend on the backend: the cost is hostfs and NFS round trips, so the `statx` and create-lookup work targets them directly (inference).
+  - systrap wins only on read-only metadata (walk 3.5x vs 5.8x, scandir 1.0x vs 1.7x); KVM wins builds by 3.1 s (2.0x vs 3.3x). Keep `auto` on KVM.
+
 ## Next tasks, in order
 
 1. Cut redundant `statx` calls in hostfs lookup, create and unlink (phase5d); re-measure phase5d and phase5.
-2. Re-run phase5 with `gvx-patched` on systrap to compare file-heavy rows with KVM.
-3. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
-4. Squash test-fix commits on feature branches before upstream PRs.
+2. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
+3. Squash test-fix commits on feature branches before upstream PRs.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
 
