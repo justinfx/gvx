@@ -12,7 +12,7 @@ Updated 2026-12-06.
   - gvx create (either flag set): LOOKUP 1 + CREATE 1 + SETATTR 1 + GETATTR 1.02 = 4, not the 3 the spec modelled.
   - gvx unlink: REMOVE 1 + GETATTR 0.07-0.21 + LOOKUP 0-0.32.
   - Implication (inference): create-first (A+B) removes the LOOKUP, leaving 3 vs the host's 2. The extra GETATTR is likely the post-create `fstat` after SETATTR invalidated cached attributes; spec follow-up D moves up.
-- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`. Measured at 1a8d26f (KVM): gvx-symhost lists 37 entries / 22 links like the host, `/proj/.../tmp` resolves, env bootstrap `rc=0` (723 ms vs host 541 ms). Unpatched gvx unchanged (0 links, EACCES). follow_link/follow_stat compared different links per runtime (listing order); the script now picks one link on the host, rerun pending.
+- `eval/phase2-paths.sh`: new `gvx-symhost` case mounts each top with `symlinks=host`. Measured at 1a8d26f (KVM): gvx-symhost lists 37 entries / 22 links like the host, `/proj/.../tmp` resolves, env bootstrap `rc=0` (723 ms vs host 541 ms). Unpatched gvx unchanged (0 links, EACCES). Rerun at 6795720 with one host-picked link: readlink, follow_link and follow_stat match the host (owner shows 0:0, host 96:1032, as for all unrecorded files). Every phase2 row now matches the host except `mounts_nfs` (guest has no host mount table) and owner.
 - `hostfs-absolute-symlinks` unit tests pass on the test host (after test fix d4c7f4a).
 - Specs written and decided, not yet implemented: `eval/specs/hostfs-absolute-symlinks.md`, `eval/specs/hostfs-create-lookup.md`, `eval/specs/hostfs-passthrough-writes.md`. Each ends with an "Owner decisions" section.
 
