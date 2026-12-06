@@ -46,10 +46,16 @@ Updated 2026-12-06.
   - create and unlink do not depend on the backend: the cost is hostfs and NFS round trips, so the `statx` and create-lookup work targets them directly (inference).
   - systrap wins only on read-only metadata (walk 3.5x vs 5.8x, scandir 1.0x vs 1.7x); KVM wins builds by 3.1 s (2.0x vs 3.3x). Keep `auto` on KVM.
 
+- hostfs-create-lookup at 7ea89ae9 (measured):
+  - Backend calls per op (profile test): create 5.02 to 2.06 (`openChildAt` 1, `fstat` 1); unlink 4.00 to 2.02 (`lstatAt` 1, `unlinkAt` 1).
+  - phase5d host calls per op, patched mode: create 25.5 to 18.5, unlink 13.2 to 11.9, lstat 7.3 (unchanged). Default mode: create 28.7 to 20.2, unlink 16.6 to 15.8.
+  - phase5 quick (N=2000, 1 rep, KVM, ms; host / patched): create 3648 / 4424 (1.21x, was 1.53x); unlink 2939 / 3427 (1.17x, was 1.36x); stat 233 / 440; scandir 68 / 42; walk 5876 / 851 (cold host prime); go_build_cold 2435 / 4991.
+  - Left: create `fstat` 1 and `statx` 1 per op; lstat and unlink still do about 2 `statx` where the host does 1 (patched mode); the KVM exit cost.
+
 ## Next tasks, in order
 
-1. Cut redundant `statx` calls in hostfs lookup, create and unlink (phase5d); re-measure phase5d and phase5.
-2. Revise `eval/specs/hostfs-create-lookup.md` for the measured 4 RPCs, implement, verify with phase5c and phase5 create/unlink rows.
+1. Drop the remaining `fstat` on create and the second `statx` on lstat/unlink; tighten `syscallBudget` in `hostcalls_test.go` to lock in the gains.
+2. Full phase5 run (REPS=3, NFILES=10000) for final numbers.
 3. Squash test-fix commits on feature branches before upstream PRs.
 
 ## Results so far (test host; medians; ratios vs the host, startup subtracted where noted)
