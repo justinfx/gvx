@@ -17,6 +17,7 @@
 package hostfs
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,8 +25,10 @@ import (
 	"syscall"
 	"testing"
 
+	"z.gfire.dev/gvx/internal/xsys/unix"
 	"z.gfire.dev/gvx/pkg/abi/linux"
 	"z.gfire.dev/gvx/pkg/errors/linuxerr"
+	"z.gfire.dev/gvx/pkg/sentry/vfs"
 )
 
 // openLogHost records the names that the workspace opens through a pinned
@@ -304,5 +307,249 @@ func TestHostMetaIgnoresExistingJournal(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Error(".gvx_meta changed under host metadata mode")
+	}
+}
+
+// newHostMetaCountEnv is newHostMetaEnv with a counting host.
+func newHostMetaCountEnv(t *testing.T, setup func(dir string)) (*env, *countingHost) {
+	t.Helper()
+	dir := resolvedTempDir(t)
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if setup != nil {
+		setup(dir)
+	}
+	ch := &countingHost{}
+	ws, err := openWorkspace(dir, false, workspaceOptions{
+		coalesce:   defaultCoalesceWindow,
+		metadata:   MetadataHost,
+		noOrphanGC: true,
+		wrapHost: func(b hostBackend) hostBackend {
+			ch.hostBackend = b
+			return ch
+		},
+	})
+	if err != nil {
+		t.Fatalf("openWorkspace: %v", err)
+	}
+	e := mountEnv(t, ws, dir)
+	t.Cleanup(func() {
+		if e.done {
+			return
+		}
+		e.root.DecRef(e.ctx)
+		if err := ws.Close(); err != nil {
+			t.Errorf("Workspace.Close: %v", err)
+		}
+	})
+	return e, ch
+}
+
+// setUmask sets the umask of the test process and restores it at the end.
+// Tests that use it must not run in parallel.
+func setUmask(t *testing.T, m int) {
+	t.Helper()
+	old := syscall.Umask(m)
+	t.Cleanup(func() { syscall.Umask(old) })
+}
+
+func hostPerm(t *testing.T, p string) uint32 {
+	t.Helper()
+	return uint32(hostStat(t, p).Mode) & 0o7777
+}
+
+func TestHostMetaCreateUsesGuestMode(t *testing.T) {
+	for _, tc := range []struct {
+		umask     int
+		wantFixup int
+	}{{0o022, 1}, {0o002, 0}} {
+		e, ch := newHostMetaCountEnv(t, nil)
+		setUmask(t, tc.umask)
+		fd, err := e.open("f", linux.O_CREAT|linux.O_EXCL|linux.O_RDWR, 0o664)
+		if err != nil {
+			t.Fatalf("umask %o: create: %v", tc.umask, err)
+		}
+		fd.DecRef(e.ctx)
+		if got := ch.Got("fchmodFile"); got != tc.wantFixup {
+			t.Errorf("umask %o: fchmodFile calls = %d, want %d", tc.umask, got, tc.wantFixup)
+		}
+		if got := hostPerm(t, e.host("f")); got != 0o664 {
+			t.Errorf("umask %o: file mode = %o, want 664", tc.umask, got)
+		}
+		if err := e.vfsObj.MkdirAt(e.ctx, e.creds, e.pop("d"), &vfs.MkdirOptions{Mode: 0o775}); err != nil {
+			t.Fatal(err)
+		}
+		if got := hostPerm(t, e.host("d")); got != 0o775 {
+			t.Errorf("umask %o: dir mode = %o, want 775", tc.umask, got)
+		}
+		if err := e.vfsObj.MknodAt(e.ctx, e.creds, e.pop("p"), &vfs.MknodOptions{Mode: linux.S_IFIFO | 0o660}); err != nil {
+			t.Fatal(err)
+		}
+		if got := hostPerm(t, e.host("p")); got != 0o660 {
+			t.Errorf("umask %o: placeholder mode = %o, want 660", tc.umask, got)
+		}
+		st, err := e.lstat("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode&linux.S_IFMT != linux.S_IFIFO || st.Mode&0o7777 != 0o660 {
+			t.Errorf("umask %o: guest stat of the FIFO = %o", tc.umask, st.Mode)
+		}
+		if st.UID != uint32(os.Getuid()) {
+			t.Errorf("umask %o: FIFO uid = %d, want %d", tc.umask, st.UID, os.Getuid())
+		}
+	}
+}
+
+func TestHostMetaCreateStripsSetID(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	setUmask(t, 0)
+	fd, err := e.open("x", linux.O_CREAT|linux.O_EXCL|linux.O_RDWR, 0o6755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd.DecRef(e.ctx)
+	if got := hostPerm(t, e.host("x")); got != 0o755 {
+		t.Errorf("file mode = %o, want 755", got)
+	}
+	if err := e.vfsObj.MkdirAt(e.ctx, e.creds, e.pop("d"), &vfs.MkdirOptions{Mode: 0o6755}); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostPerm(t, e.host("d")); got != 0o2755 {
+		t.Errorf("dir mode = %o, want 2755", got)
+	}
+}
+
+// setDefaultACL gives dir a default ACL that grants rwx to the owner and group
+// and r-x to others. It skips the test when the volume refuses it.
+func setDefaultACL(t *testing.T, dir string) {
+	t.Helper()
+	entry := func(tag, perm uint16) []byte {
+		b := make([]byte, 8)
+		binary.LittleEndian.PutUint16(b[0:], tag)
+		binary.LittleEndian.PutUint16(b[2:], perm)
+		binary.LittleEndian.PutUint32(b[4:], 0xffffffff)
+		return b
+	}
+	blob := binary.LittleEndian.AppendUint32(nil, 2)
+	blob = append(blob, entry(0x01, 7)...)
+	blob = append(blob, entry(0x04, 7)...)
+	blob = append(blob, entry(0x10, 7)...)
+	blob = append(blob, entry(0x20, 5)...)
+	if err := unix.Setxattr(dir, "system.posix_acl_default", blob, 0); err != nil {
+		t.Skipf("default ACL not supported here: %v", err)
+	}
+}
+
+func TestHostMetaCreateRespectsDefaultACL(t *testing.T) {
+	e, ch := newHostMetaCountEnv(t, nil)
+	setDefaultACL(t, e.dir)
+	setUmask(t, 0o022)
+	fd, err := e.open("f", linux.O_CREAT|linux.O_EXCL|linux.O_RDWR, 0o664)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd.DecRef(e.ctx)
+	if got := ch.Got("fchmodFile"); got != 0 {
+		t.Errorf("fchmodFile calls = %d, want 0 under a default ACL", got)
+	}
+	st, err := e.lstat("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.Mode&0o7777, hostPerm(t, e.host("f")); uint32(got) != want {
+		t.Errorf("guest mode = %o, host mode = %o", got, want)
+	}
+}
+
+func TestHostMetaSetgidDirInheritance(t *testing.T) {
+	var g2 = -1
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g != os.Getgid() {
+			g2 = g
+			break
+		}
+	}
+	if g2 < 0 {
+		t.Skip("the process has no second group")
+	}
+	e := newHostMetaEnv(t, false, func(dir string) {
+		if err := os.Mkdir(dir+"/g", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(dir+"/g", -1, g2); err != nil {
+			t.Skipf("chown to group %d: %v", g2, err)
+		}
+		if err := os.Chmod(dir+"/g", 0o2775); err != nil {
+			t.Fatal(err)
+		}
+	})
+	setUmask(t, 0o022)
+	if err := e.vfsObj.MkdirAt(e.ctx, e.creds, e.pop("g/sub"), &vfs.MkdirOptions{Mode: 0o2775}); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := e.open("g/f", linux.O_CREAT|linux.O_EXCL|linux.O_RDWR, 0o664)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd.DecRef(e.ctx)
+	sub, f := hostStat(t, e.host("g/sub")), hostStat(t, e.host("g/f"))
+	if int(sub.Gid) != g2 || sub.Mode&0o2000 == 0 {
+		t.Errorf("sub: gid %d mode %o, want gid %d with setgid", sub.Gid, sub.Mode&0o7777, g2)
+	}
+	if int(f.Gid) != g2 || f.Mode&0o2000 != 0 || f.Mode&0o7777 != 0o664 {
+		t.Errorf("f: gid %d mode %o, want gid %d mode 664", f.Gid, f.Mode&0o7777, g2)
+	}
+}
+
+func TestHostMetaDevicesAndWhiteoutRefused(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	e.writeFile("a", []byte("x"))
+	wantErrno(t, "mknod char 1:3", e.vfsObj.MknodAt(e.ctx, e.creds, e.pop("c"), &vfs.MknodOptions{
+		Mode: linux.S_IFCHR | 0o666, DevMajor: 1, DevMinor: 3,
+	}), linuxerr.EPERM)
+	wantErrno(t, "mknod block", e.vfsObj.MknodAt(e.ctx, e.creds, e.pop("b"), &vfs.MknodOptions{
+		Mode: linux.S_IFBLK | 0o666, DevMajor: 7, DevMinor: 0,
+	}), linuxerr.EPERM)
+	err := e.vfsObj.RenameAt(e.ctx, e.creds, e.pop("a"), e.pop("b2"), &vfs.RenameOptions{Flags: linux.RENAME_WHITEOUT})
+	wantErrno(t, "rename with whiteout", err, linuxerr.EPERM)
+	for _, p := range []string{"c", "b", "b2"} {
+		if _, err := os.Lstat(e.host(p)); err == nil {
+			t.Errorf("%s exists on the host", p)
+		}
+	}
+	if _, err := os.Lstat(e.host("a")); err != nil {
+		t.Errorf("a vanished: %v", err)
+	}
+}
+
+func TestHostMetaTmpfile(t *testing.T) {
+	e := newHostMetaEnv(t, false, nil)
+	setUmask(t, 0o022)
+	fd, err := e.open(".", linux.O_TMPFILE|linux.O_DIRECTORY|linux.O_RDWR, 0o640)
+	if err != nil {
+		t.Fatalf("O_TMPFILE: %v", err)
+	}
+	defer fd.DecRef(e.ctx)
+	st, err := fd.Stat(e.ctx, vfs.StatOptions{Mask: linux.STATX_BASIC_STATS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode&0o7777 != 0o640 || st.UID != uint32(os.Getuid()) {
+		t.Errorf("tmpfile stat mode %o uid %d, want 640 uid %d", st.Mode&0o7777, st.UID, os.Getuid())
+	}
+	if err := e.linkFD(fd, "t"); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if got := hostPerm(t, e.host("t")); got != 0o640 {
+		t.Errorf("host mode = %o, want 640", got)
+	}
+	if n := e.ws.meta.size(); n != 0 {
+		t.Errorf("metadata table holds %d records, want 0", n)
 	}
 }

@@ -14,7 +14,31 @@
 
 package hostfs
 
-import "testing"
+import (
+	"testing"
+
+	"z.gfire.dev/gvx/pkg/abi/linux"
+)
+
+func TestHostCreateModeStripsSetID(t *testing.T) {
+	for _, tc := range []struct {
+		mode uint32
+		dir  bool
+		want uint32
+	}{
+		{0o4755, false, 0o755},
+		{0o2755, false, 0o755},
+		{0o2775, true, 0o2775},
+		{0o6777, true, 0o2777},
+		{0o1777, true, 0o1777},
+		{0o1777, false, 0o1777},
+		{linux.S_IFREG | 0o640, false, 0o640},
+	} {
+		if got := hostCreateMode(tc.mode, tc.dir); got != tc.want {
+			t.Errorf("hostCreateMode(%o, dir=%v) = %o, want %o", tc.mode, tc.dir, got, tc.want)
+		}
+	}
+}
 
 func TestParseMetadataMode(t *testing.T) {
 	for _, tc := range []struct {

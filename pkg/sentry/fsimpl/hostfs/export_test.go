@@ -281,6 +281,26 @@ func (c *countingHost) mkdirAt(dir hostDirHandle, name string) error {
 	return c.hostBackend.mkdirAt(dir, name)
 }
 
+func (c *countingHost) fchmodFile(f *os.File, mode uint32) error {
+	c.count("fchmodFile")
+	return c.hostBackend.fchmodFile(f, mode)
+}
+
+func (c *countingHost) chmodDirFD(dir hostDirHandle, mode uint32) error {
+	c.count("chmodDirFD")
+	return c.hostBackend.chmodDirFD(dir, mode)
+}
+
+func (c *countingHost) mkdirPermAt(dir hostDirHandle, name string, perm uint32) error {
+	c.count("mkdirPermAt")
+	return c.hostBackend.mkdirPermAt(dir, name, perm)
+}
+
+func (c *countingHost) hasDefaultACL(dir hostDirHandle) bool {
+	c.count("hasDefaultACL")
+	return c.hostBackend.hasDefaultACL(dir)
+}
+
 func (c *countingHost) unlinkAt(dir hostDirHandle, name string) error {
 	c.count("unlinkAt")
 	return c.hostBackend.unlinkAt(dir, name)

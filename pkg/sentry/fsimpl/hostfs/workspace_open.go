@@ -176,8 +176,10 @@ func (w *Workspace) createFileLocked(rel string, perm, uid, gid uint32) (*os.Fil
 	if rel == "." {
 		return nil, entry{}, errIsDir
 	}
-	if err := w.checkMetaRoom(recKey{}); err != nil {
-		return nil, entry{}, err
+	if !w.hostMeta {
+		if err := w.checkMetaRoom(recKey{}); err != nil {
+			return nil, entry{}, err
+		}
 	}
 	_, leaf, err := w.createTargetLocked(rel)
 	if err != nil {
@@ -188,15 +190,30 @@ func (w *Workspace) createFileLocked(rel string, perm, uid, gid uint32) (*os.Fil
 		return nil, entry{}, err
 	}
 	defer w.releasePin(pin)
-	f, err := w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	createPerm := os.FileMode(0o600)
+	want := uint32(0)
+	if w.hostMeta {
+		want = hostCreateMode(perm, false)
+		createPerm = os.FileMode(want & 0o777)
+	}
+	f, err := w.host.openChildAt(pin.h, leaf, os.O_RDWR|os.O_CREATE|os.O_EXCL, createPerm)
 	if err != nil {
 		return nil, entry{}, err
 	}
 	info, err := w.host.fstat(f)
+	if err == nil && w.hostMeta {
+		info, err = w.fixHostFileMode(f, pin.h, info, want)
+	}
 	if err != nil {
 		_ = f.Close()
 		_ = w.host.unlinkAt(pin.h, leaf)
 		return nil, entry{}, err
+	}
+	if w.hostMeta {
+		parent, name := splitParent(rel)
+		w.setAlt(parent, name, leaf)
+		w.addDirNameLocked(parent, name, leaf)
+		return f, entry{attr: w.hostAttr(rel, info), info: info, key: w.keyOf(rel, info)}, nil
 	}
 	attr := POSIXAttr{Mode: linux.S_IFREG | perm&0o7777, UID: uid, GID: gid}
 	key := w.keyOf(rel, info)
@@ -293,8 +310,10 @@ func (w *Workspace) mkdir(rel string, mode, uid, gid uint32) error {
 	if rel == "." {
 		return fs.ErrExist
 	}
-	if err := w.checkMetaRoom(recKey{}); err != nil {
-		return err
+	if !w.hostMeta {
+		if err := w.checkMetaRoom(recKey{}); err != nil {
+			return err
+		}
 	}
 	_, leaf, err := w.createTargetLocked(rel)
 	if err != nil {
@@ -305,6 +324,15 @@ func (w *Workspace) mkdir(rel string, mode, uid, gid uint32) error {
 		return err
 	}
 	defer w.releasePin(pin)
+	if w.hostMeta {
+		if err := w.mkdirHostLocked(pin, leaf, hostCreateMode(mode, true)); err != nil {
+			return err
+		}
+		parent, name := splitParent(rel)
+		w.setAlt(parent, name, leaf)
+		w.addDirNameLocked(parent, name, leaf)
+		return nil
+	}
 	if err := w.host.mkdirAt(pin.h, leaf); err != nil {
 		return err
 	}

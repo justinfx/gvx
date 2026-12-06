@@ -33,4 +33,20 @@ type hostOps interface {
 	// returns it open for reading and writing. The host removes the file when
 	// the last descriptor closes. Only Linux implements it.
 	openAnonAt(dir hostDirHandle) (*os.File, error)
+
+	// fchmodFile sets the mode of an open file. Only Linux implements it, for
+	// the host metadata mode.
+	fchmodFile(f *os.File, mode uint32) error
+
+	// chmodDirFD sets the mode of the directory that dir names. Only Linux
+	// implements it.
+	chmodDirFD(dir hostDirHandle, mode uint32) error
+
+	// mkdirPermAt is mkdirAt with an explicit mode. Only Linux implements it.
+	mkdirPermAt(dir hostDirHandle, name string, perm uint32) error
+
+	// hasDefaultACL reports whether the directory carries a default POSIX
+	// ACL. The host kernel then ignores the umask of the process on create.
+	// An error of any kind answers false.
+	hasDefaultACL(dir hostDirHandle) bool
 }

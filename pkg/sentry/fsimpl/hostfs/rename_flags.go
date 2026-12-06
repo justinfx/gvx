@@ -83,6 +83,10 @@ func (w *Workspace) renameWhiteout(oldRel, newRel string) ([]demotedSymlink, err
 	if err := w.checkWritableLocked(oldRel, newRel); err != nil {
 		return nil, err
 	}
+	if w.hostMeta {
+		// The host user cannot create the device node of a whiteout.
+		return nil, errNotPermitted
+	}
 	whiteoutBytes := int64(recOverhead + len(oldRel)*2)
 	if err := w.checkMetaRoomBytes(whiteoutBytes); err != nil {
 		return nil, err
