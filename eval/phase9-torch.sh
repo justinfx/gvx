@@ -94,7 +94,7 @@ else
   for v in PATH LD_LIBRARY_PATH PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX; do
     [ -n "${!v:-}" ] && ENVM+=(-e "$v=${!v}")
   done
-  ENVM+=(-e HOME=/tmp)
+  ENVM+=(-e HOME=/tmp -e "USER=${USER:-$(id -un)}" -e "LOGNAME=${LOGNAME:-$(id -un)}")
   RUN=("$IMAGE" "$PY" /opt/torchcheck.py)
   echo "mounts: ${TOPS[*]}"
 fi
