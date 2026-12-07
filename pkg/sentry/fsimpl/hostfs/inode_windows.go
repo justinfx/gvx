@@ -495,6 +495,10 @@ func (h *hostRoot) lstatAt(dir hostDirHandle, name string) (hostInfo, error) {
 	return lstatIn(windows.Handle(dir), name, name)
 }
 
+func (h *hostRoot) lstatAtCached(dir hostDirHandle, name string) (hostInfo, error) {
+	return h.lstatAt(dir, name)
+}
+
 func (h *hostRoot) openChildAt(dir hostDirHandle, name string, flags int, perm os.FileMode) (*os.File, error) {
 	req, err := newOpenRequest(name, flags, perm)
 	if err != nil {
@@ -787,6 +791,10 @@ func withFileHandle(f *os.File, fn func(handle windows.Handle) error) error {
 	return callErr
 }
 
+func (h *hostRoot) fstatCreated(f *os.File) (hostInfo, error) {
+	return h.fstat(f)
+}
+
 func (h *hostRoot) fstat(f *os.File) (hostInfo, error) {
 	var info hostInfo
 	if err := withFileHandle(f, func(handle windows.Handle) error {
@@ -991,6 +999,34 @@ func (h *hostRoot) readDir(rel string) ([]hostDirEntry, error) {
 	}
 	defer closeHandle(handle)
 	return readDirHandle(handle, rel)
+}
+
+// readDirNames lists the names in rel. A Windows listing carries the type of
+// every entry, so it costs the same as readDir.
+func (h *hostRoot) readDirNames(rel string) ([]string, error) {
+	entries, err := h.readDir(rel)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.name
+	}
+	return names, nil
+}
+
+// readDirNamesAt lists the names in the directory that dir names. It costs
+// the same as readDirAt.
+func (h *hostRoot) readDirNamesAt(dir hostDirHandle) ([]string, error) {
+	entries, err := h.readDirAt(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.name
+	}
+	return names, nil
 }
 
 func readDirHandle(handle windows.Handle, rel string) ([]hostDirEntry, error) {

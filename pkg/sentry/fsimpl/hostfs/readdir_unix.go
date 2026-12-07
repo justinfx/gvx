@@ -28,11 +28,6 @@ import (
 	"z.gfire.dev/gvx/internal/xsys/unix"
 )
 
-// direntBufferSize is the buffer size of one getdents call. A larger buffer
-// holds more entries per call, which matters on macOS: its emulation of
-// getdirentries rescans the directory from the start for each call.
-const direntBufferSize = 64 * 1024
-
 var direntBuffers = sync.Pool{New: func() any {
 	b := make([]byte, direntBufferSize)
 	return &b
@@ -71,6 +66,21 @@ func (h *hostRoot) readDir(rel string) ([]hostDirEntry, error) {
 	return readDirFile(dir, rel)
 }
 
+func (h *hostRoot) readDirNames(rel string) ([]string, error) {
+	dir, err := h.openDir(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = dir.Close()
+	}()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("hostfs: read directory %q: %w", rel, err)
+	}
+	return names, nil
+}
+
 func (h *hostRoot) readDirAt(dir hostDirHandle) ([]hostDirEntry, error) {
 	f, err := reopenDir(dir)
 	if err != nil {
@@ -80,6 +90,21 @@ func (h *hostRoot) readDirAt(dir hostDirHandle) ([]hostDirEntry, error) {
 		_ = f.Close()
 	}()
 	return readDirFile(f, ".")
+}
+
+func (h *hostRoot) readDirNamesAt(dir hostDirHandle) ([]string, error) {
+	f, err := reopenDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("hostfs: read directory: %w", err)
+	}
+	return names, nil
 }
 
 // readDirFile lists the open directory f. It takes the type and the inode

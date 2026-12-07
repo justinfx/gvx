@@ -180,12 +180,24 @@ func (h *identityHost) fstat(f *os.File) (hostInfo, error) {
 	return h.apply(h.hostBackend.fstat(f))
 }
 
+func (h *identityHost) fstatCreated(f *os.File) (hostInfo, error) {
+	return h.apply(h.hostBackend.fstatCreated(f))
+}
+
 func (h *identityHost) fstatDir(dir hostDirHandle) (hostInfo, error) {
 	return h.apply(h.hostBackend.fstatDir(dir))
 }
 
 func (h *identityHost) lstatAt(dir hostDirHandle, name string) (hostInfo, error) {
 	info, err := h.hostBackend.lstatAt(dir, name)
+	if err == nil {
+		h.markAt(dir, name, info)
+	}
+	return h.apply(info, err)
+}
+
+func (h *identityHost) lstatAtCached(dir hostDirHandle, name string) (hostInfo, error) {
+	info, err := h.hostBackend.lstatAtCached(dir, name)
 	if err == nil {
 		h.markAt(dir, name, info)
 	}
