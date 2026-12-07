@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Phase 8: NVIDIA GPU inside gvx through nvproxy (--gpus=all prototype).
+#
+# The guest gets the host driver's user-space pieces as read-only file
+# mounts at the same paths: nvidia-smi, libcuda.so.1, libnvidia-ml.so.1 and
+# libnvidia-ptxjitcompiler.so.1 when present. eval/gpu/cudacheck.c is built
+# on the host with cc (CUDA driver API through dlopen, no toolkit needed) and
+# run on the host and in each case: init, a host->device->host round trip of
+# MB megabytes, and a memset.
+#
+# Cases (CASES): "systrap" and "kvm", each with --gpu-driver-version
+# ABI_VERSION when set. Plus "noabi": systrap without the override, to show
+# whether the host driver version is accepted as is.
+#
+# Optional env: CASES (default "noabi systrap kvm"), ABI_VERSION (default
+# 570.195.03), MB (default 256), GPU_IMAGE (default IMAGE).
+#
+# Writes only in a fresh directory under the tmp allocation (the cudacheck
+# binary), removed at exit.
+#
+# Output rows:
+#   R case check rc ms result
+
+set -u
+
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+need IMAGE SAFE_TMP NO_WRITE_PREFIX
+GVX="$EVAL_DIR/bin/rungvx-gpu"
+[ -x "$GVX" ] || { echo "FATAL: $GVX missing (run eval/build.sh)"; exit 1; }
+command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit 1; }
+command -v cc >/dev/null || { echo "FATAL: cc not on PATH"; exit 1; }
+
+CASES=${CASES:-"noabi systrap kvm"}
+ABI_VERSION=${ABI_VERSION:-570.195.03}
+MB=${MB:-256}
+GPU_IMAGE=${GPU_IMAGE:-$IMAGE}
+
+SAFE_REAL=$(realpath -e "$SAFE_TMP") || { echo "FATAL: $SAFE_TMP missing"; exit 1; }
+case "$SAFE_REAL" in "$NO_WRITE_PREFIX"/*) echo "FATAL: SAFE_TMP resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
+WD="$SAFE_REAL/p8-$(hostname -s)-$$"
+case "$(realpath -m "$WD")" in "$SAFE_REAL"/*) ;; *) echo "FATAL: unsafe WD"; exit 1 ;; esac
+mkdir "$WD" || exit 1
+MAIN_PID=$BASHPID
+trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD"' EXIT
+
+now_ms() { date +%s%3N; }
+r() {
+  local c=$1 n=$2 s e o rc; shift 2
+  s=$(now_ms); o=$("$@" </dev/null 2>&1); rc=$?; e=$(now_ms)
+  printf 'R\t%s\t%s\t%s\t%s\t%s\n' "$c" "$n" "$rc" "$((e - s))" "$(printf '%s' "$o" | tr '\n' ' ' | cut -c1-220)"
+}
+
+echo "image=$GPU_IMAGE cases=$CASES abi=$ABI_VERSION mb=$MB"
+"$GVX" version </dev/null | head -1
+nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
+ls -l /dev/nvidia* 2>&1 | sed 's/^/  host: /'
+
+cc -O2 -o "$WD/cudacheck" "$EVAL_DIR/gpu/cudacheck.c" -ldl || { echo "FATAL: cudacheck build failed"; exit 1; }
+
+# Driver user-space files: guest path (the name the loader asks for) and host
+# file (realpath of it).
+V=()
+add_file() { # guest_path host_path
+  [ -e "$2" ] || return 0
+  V+=(-v "$(realpath -e "$2"):$1:ro")
+  echo "  mount: $1 <- $(realpath -e "$2")"
+}
+add_file /usr/bin/nvidia-smi "$(command -v nvidia-smi)"
+for lib in libcuda.so.1 libnvidia-ml.so.1 libnvidia-ptxjitcompiler.so.1 libnvidia-nvvm.so.4; do
+  p=$(ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ {print $NF; exit}')
+  [ -n "$p" ] && add_file "/usr/lib/x86_64-linux-gnu/$lib" "$p"
+done
+V+=(-v "$WD/cudacheck:/opt/cudacheck:ro")
+
+r host cudacheck "$WD/cudacheck" "$MB"
+r host nvidia_smi nvidia-smi -L
+
+GUEST='ls -l /dev/nvidia* 2>&1 | tr -s " " | cut -d" " -f1,5,6,10 | tr "\n" ";"; echo; cat /proc/driver/nvidia/version 2>&1 | head -1'
+
+for c in $CASES; do
+  case $c in
+    noabi) B=(--backend=systrap); A=() ;;
+    systrap|kvm) B=(--backend="$c"); A=(--gpu-driver-version="$ABI_VERSION") ;;
+    *) echo "unknown case $c"; continue ;;
+  esac
+  G=("$GVX" run "${B[@]}" --gpus=all "${A[@]}" "${V[@]}" "$GPU_IMAGE")
+  r "$c" devs "${G[@]}" sh -c "$GUEST"
+  r "$c" nvidia_smi "${G[@]}" nvidia-smi --query-gpu=name,driver_version,memory.total,utilization.gpu --format=csv,noheader
+  r "$c" cudacheck "${G[@]}" /opt/cudacheck "$MB"
+done
+
+# Without --gpus the guest must see no NVIDIA devices.
+r nogpu devs "$GVX" run --backend=systrap "$GPU_IMAGE" sh -c 'ls /dev/nvidia* 2>&1 | head -1'
