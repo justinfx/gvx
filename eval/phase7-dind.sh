@@ -5,7 +5,7 @@
 # relying on a pre-defined Docker service. Per backend case, start dockerd in
 # the sandbox, then from the host CLI: docker info, docker run, docker build.
 #
-# Cases (CASES): "auto" (KVM here) and "systrap" (what a pod without /dev/kvm
+# Cases (CASES): "auto" (systrap since v0.36, KVM before) and "systrap" (what a pod without /dev/kvm
 # would get).
 #
 # Optional env (site.env or command line):

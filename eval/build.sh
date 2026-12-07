@@ -29,10 +29,10 @@ exec "$EVAL_DIR/bin/rungvx" "\$@"
 WRAP
 chmod +x "$EVAL_DIR/bin/rungvx-kvm"
 
-# UPSTREAM_TAG (default v0.34.10002026113000) is also built, unmodified, into
+# UPSTREAM_TAG (default v0.36.10002026113000) is also built, unmodified, into
 # bin/rungvx-upstream for side-by-side runs. Skipped when the tag is missing;
 # fetch it with: git fetch origin tag <tag>.
-UPSTREAM_TAG=${UPSTREAM_TAG:-v0.35.10002026113000}
+UPSTREAM_TAG=${UPSTREAM_TAG:-v0.36.10002026113000}
 if git -C "$ROOT" rev-parse -q --verify "refs/tags/$UPSTREAM_TAG" >/dev/null; then
   src="$EVAL_DIR/bin/src-upstream"
   rm -rf -- "$src"; mkdir -p "$src"

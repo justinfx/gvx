@@ -7,7 +7,9 @@ if [ -f "$EVAL_DIR/site.env" ]; then
   . "$EVAL_DIR/site.env"
   set +a
 fi
-RUNGVX=${RUNGVX:-$EVAL_DIR/bin/rungvx}
+# Since v0.36 --backend=auto is systrap on Linux; the KVM wrapper keeps runs
+# comparable with earlier results (auto was KVM on bare metal).
+RUNGVX=${RUNGVX:-$EVAL_DIR/bin/rungvx-kvm}
 # Unmodified upstream build (eval/build.sh, UPSTREAM_TAG) for side-by-side runs.
 RUNGVX_UP=${RUNGVX_UP:-$EVAL_DIR/bin/rungvx-upstream}
 
