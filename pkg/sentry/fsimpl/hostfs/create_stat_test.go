@@ -20,10 +20,9 @@ import (
 	"z.gfire.dev/gvx/pkg/abi/linux"
 )
 
-// TestCreateReadsCachedAttributes checks that a create takes the new file's
-// metadata from the exclusive open, which reads it with fstatCreatedInfo and
-// may answer from the client cache, and makes no separate fstat, which costs
-// an NFS GETATTR per create.
+// TestCreateReadsCachedAttributes verifies that exclusive file creation uses
+// openChildAtInfo on Unix (avoiding a separate hostBackend.fstat call) and
+// falls back to hostBackend.fstat when childInfoOpener is unavailable.
 func TestCreateReadsCachedAttributes(t *testing.T) {
 	e, ch, _ := newCountEnv(t)
 	e.mkdirChain("a/b")
@@ -33,9 +32,11 @@ func TestCreateReadsCachedAttributes(t *testing.T) {
 	if got := ch.got("openChildAt"); got != 1 {
 		t.Errorf("create made %d openChildAt calls %s, want 1", got, ch.dump())
 	}
-	for _, op := range []string{"fstat", "fstatCreated"} {
-		if got := ch.got(op); got != 0 {
-			t.Errorf("create made %d %s calls %s, want 0", got, op, ch.dump())
-		}
+	wantFstat := 1
+	if _, ok := ch.hostBackend.(childInfoOpener); ok {
+		wantFstat = 0
+	}
+	if got := ch.got("fstat"); got != wantFstat {
+		t.Errorf("create made %d fstat calls %s, want %d", got, ch.dump(), wantFstat)
 	}
 }

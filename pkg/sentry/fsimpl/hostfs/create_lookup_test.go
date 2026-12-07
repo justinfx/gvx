@@ -22,6 +22,8 @@ import (
 
 	"z.gfire.dev/gvx/pkg/abi/linux"
 	"z.gfire.dev/gvx/pkg/errors/linuxerr"
+	"z.gfire.dev/gvx/pkg/fspath"
+	"z.gfire.dev/gvx/pkg/sentry/vfs"
 )
 
 // createN creates n empty files d/f0000.. through the VFS.
@@ -65,14 +67,14 @@ func TestCreateAndUnlinkSkipParentRevalidation(t *testing.T) {
 // TestParentStatAfterCreateSeesNewTimes checks that the parent directory's own
 // attributes still refresh after a guest create, so its mtime is current.
 func TestParentStatAfterCreateSeesNewTimes(t *testing.T) {
-	e := newEnv(t)
+	e, _, clock := newCountEnv(t)
 	e.mustMkdir("d")
 	old := time.Unix(1_000_000, 0)
 	if err := os.Chtimes(e.host("d"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	// Let the guest cache of d expire, so it rereads the old mtime.
-	time.Sleep(cacheTTL + 100*time.Millisecond)
+	// Advance past cacheTTL so the guest rereads the old mtime.
+	clock.advance(2 * cacheTTL)
 	before := e.mustStat("d")
 	if before.Mtime.Sec != old.Unix() {
 		t.Fatalf("mtime before = %d, want %d", before.Mtime.Sec, old.Unix())
@@ -81,6 +83,25 @@ func TestParentStatAfterCreateSeesNewTimes(t *testing.T) {
 	after := e.mustStat("d")
 	if after.Mtime.Sec == old.Unix() {
 		t.Fatalf("parent mtime after create = %d, still the old value", after.Mtime.Sec)
+	}
+}
+
+// TestReadLookupThroughMutatedDirStaysWarm checks that read-side lookups
+// through a directory whose timesStale flag was set by a guest create stay on
+// the shared RLock path without host calls.
+func TestReadLookupThroughMutatedDirStaysWarm(t *testing.T) {
+	e, ch, _ := newCountEnv(t)
+	e.mustMkdir("d")
+	e.writeFile("d/existing", []byte("ok"))
+	_ = e.mustStat("d/existing")
+	e.createN("d", 0, 1)
+	ch.reset()
+	st := e.mustStat("d/existing")
+	if st.Size != 2 {
+		t.Fatalf("size = %d, want 2", st.Size)
+	}
+	if got := ch.total(); got != 0 {
+		t.Errorf("stat through mutated parent made %d host calls %s, want 0", got, ch.dump())
 	}
 }
 
@@ -191,13 +212,16 @@ func TestExclusiveCreateOfHostEntriesFails(t *testing.T) {
 	if err := os.WriteFile(e.host("d/file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("missing", e.host("d/dangling")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Mkdir(e.host("d/sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"file", "dangling", "sub"} {
+	names := []string{"file", "sub"}
+	if err := os.Symlink("missing", e.host("d/dangling")); err == nil {
+		names = append(names, "dangling")
+	} else {
+		t.Logf("skipping dangling symlink subcase (host cannot create symlinks: %v)", err)
+	}
+	for _, name := range names {
 		fd, err := e.open("d/"+name, linux.O_CREAT|linux.O_EXCL|linux.O_WRONLY, 0o644)
 		if err == nil {
 			fd.DecRef(e.ctx)
@@ -222,5 +246,120 @@ func TestCreateOverHostClutterReplacesIt(t *testing.T) {
 	data, err := os.ReadFile(e.host(".DS_Store"))
 	if err != nil || len(data) != 0 {
 		t.Fatalf("host .DS_Store after create = %q, %v; want empty", data, err)
+	}
+}
+
+// TestStatDotAndDotDotReflectDirectoryMutations checks that stat("d/."),
+// stat("d/sub/.."), and statat(subfd, "..") refresh directory metadata after
+// child mutations mark the directory timesStale.
+func TestStatDotAndDotDotReflectDirectoryMutations(t *testing.T) {
+	e, ch, _ := newCountEnv(t)
+	e.mustMkdir("d")
+	before := e.mustStat("d")
+
+	e.mustMkdir("d/sub")
+	ch.reset()
+	afterDot := e.mustStat("d/.")
+	if afterDot.Nlink != before.Nlink+1 {
+		t.Errorf("stat(d/.) Nlink = %d after mkdir, want %d", afterDot.Nlink, before.Nlink+1)
+	}
+
+	e.mustMkdir("d/sub2")
+	afterDotDot := e.mustStat("d/sub/..")
+	if afterDotDot.Nlink != before.Nlink+2 {
+		t.Errorf("stat(d/sub/..) Nlink = %d after second mkdir, want %d", afterDotDot.Nlink, before.Nlink+2)
+	}
+
+	subFD := e.mustOpen("d/sub", linux.O_RDONLY|linux.O_DIRECTORY)
+	defer subFD.DecRef(e.ctx)
+	if err := e.Rmdir("d/sub2"); err != nil {
+		t.Fatalf("Rmdir(d/sub2): %v", err)
+	}
+	stFromSub, err := e.vfsObj.StatAt(e.ctx, e.creds, &vfs.PathOperation{
+		Root:  e.root,
+		Start: subFD.VirtualDentry(),
+		Path:  fspath.Parse(".."),
+	}, &vfs.StatOptions{Mask: linux.STATX_BASIC_STATS})
+	if err != nil {
+		t.Fatalf("StatAt(subfd, ..): %v", err)
+	}
+	if stFromSub.Nlink != before.Nlink+1 {
+		t.Errorf("StatAt(subfd, ..) Nlink = %d after rmdir, want %d", stFromSub.Nlink, before.Nlink+1)
+	}
+}
+
+// TestOpenCreateAtUnlinkedDirFDReturnsENOENT verifies that openat(O_CREAT) on
+// a directory FD whose directory was unlinked and recreated returns ENOENT
+// rather than creating a file in the new directory at the same path.
+func TestOpenCreateAtUnlinkedDirFDReturnsENOENT(t *testing.T) {
+	e := newEnv(t)
+	e.mustMkdir("d")
+	e.createN("d", 0, 1) // arm createFirst on the original directory inode
+	if err := e.unlink("d/f0000"); err != nil {
+		t.Fatalf("unlink(d/f0000): %v", err)
+	}
+	dirFD := e.mustOpen("d", linux.O_RDONLY|linux.O_DIRECTORY)
+	defer dirFD.DecRef(e.ctx)
+	if err := e.Rmdir("d"); err != nil {
+		t.Fatalf("Rmdir(d): %v", err)
+	}
+	e.mustMkdir("d")
+
+	for _, flags := range []uint32{
+		linux.O_CREAT | linux.O_WRONLY,
+		linux.O_CREAT | linux.O_EXCL | linux.O_WRONLY,
+	} {
+		fd, err := e.vfsObj.OpenAt(e.ctx, e.creds, &vfs.PathOperation{
+			Root:  e.root,
+			Start: dirFD.VirtualDentry(),
+			Path:  fspath.Parse("escaped"),
+		}, &vfs.OpenOptions{Flags: flags, Mode: 0o644})
+		if err == nil {
+			fd.DecRef(e.ctx)
+		}
+		if !linuxerr.Equals(linuxerr.ENOENT, err) {
+			t.Errorf("OpenAt(deadDirFD, flags=%#x) = %v, want ENOENT", flags, err)
+		}
+	}
+	if _, err := os.Lstat(e.host("d/escaped")); !os.IsNotExist(err) {
+		t.Errorf("openat on unlinked dir FD created host file in recreated dir: %v", err)
+	}
+}
+
+// TestOpenCreateExistingUncachedFileSucceedsWhenMetaFull verifies that O_CREAT
+// still opens an existing uncached file (and O_CREAT|O_EXCL returns EEXIST)
+// even when .gvx_meta is at maxMetaBytes and the directory has createFirst set.
+func TestOpenCreateExistingUncachedFileSucceedsWhenMetaFull(t *testing.T) {
+	e := newEnv(t)
+	e.mustMkdir("d")
+	e.createN("d", 0, 1) // arm createFirst
+	if err := os.WriteFile(e.host("d/existing"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.ws.mu.Lock()
+	e.ws.maxMetaBytes = e.ws.meta.memBytes()
+	e.ws.mu.Unlock()
+
+	fd, err := e.open("d/existing", linux.O_CREAT|linux.O_RDONLY, 0o644)
+	if err != nil {
+		t.Fatalf("O_CREAT open of existing uncached file when meta full = %v, want nil", err)
+	}
+	data := e.readAll(fd)
+	fd.DecRef(e.ctx)
+	if string(data) != "hello" {
+		t.Errorf("existing file data = %q, want %q", data, "hello")
+	}
+
+	if fd, err := e.open("d/existing", linux.O_CREAT|linux.O_EXCL|linux.O_WRONLY, 0o644); !linuxerr.Equals(linuxerr.EEXIST, err) {
+		if fd != nil {
+			fd.DecRef(e.ctx)
+		}
+		t.Errorf("O_CREAT|O_EXCL on existing uncached file when meta full = %v, want EEXIST", err)
+	}
+	if fd, err := e.open("d/brandnew", linux.O_CREAT|linux.O_WRONLY, 0o644); !linuxerr.Equals(linuxerr.ENOSPC, err) {
+		if fd != nil {
+			fd.DecRef(e.ctx)
+		}
+		t.Errorf("O_CREAT on missing file when meta full = %v, want ENOSPC", err)
 	}
 }

@@ -34,19 +34,14 @@ import (
 // host object. A change by a host process, or through another mount of the
 // same host directory, shows up after cacheTTL at the latest.
 func (fs *filesystem) lookupChildLocked(parent *dentry, name string) (*dentry, error) {
-	d, _, err := fs.lookupChildCheckedLocked(parent, name)
+	d, _, err := fs.lookupChildStatLocked(parent, name, false)
 	return d, err
 }
 
-// lookupChildCheckedLocked is lookupChildLocked that also returns the host
-// entry when this call read it from the host, or nil when the result came
-// from the cache.
-func (fs *filesystem) lookupChildCheckedLocked(parent *dentry, name string) (*dentry, *entry, error) {
-	return fs.lookupChildStatLocked(parent, name, false)
-}
-
-// lookupChildStatLocked is lookupChildCheckedLocked. With cached set, a host
-// lookup may answer from the client attribute cache of a network file system.
+// lookupChildStatLocked is lookupChildLocked that also returns the host entry
+// when this call read it from the host, or nil when the result came from the
+// cache. With cached set, a host lookup may answer from the client attribute
+// cache of a network file system and never overwrites live synced attributes.
 func (fs *filesystem) lookupChildStatLocked(parent *dentry, name string, cached bool) (*dentry, *entry, error) {
 	now := fs.ws.nowNano()
 	child := parent.children[name]
@@ -58,7 +53,7 @@ func (fs *filesystem) lookupChildStatLocked(parent *dentry, name string, cached 
 		return nil, nil, linuxerr.ENOENT
 	}
 	var seq uint64
-	if child != nil {
+	if child != nil && !cached {
 		seq = child.inode.beginMeta()
 	}
 	e, err := fs.ws.lookupInStat(parent.relPath, name, cached)
@@ -72,9 +67,17 @@ func (fs *filesystem) lookupChildStatLocked(parent *dentry, name string, cached 
 		return nil, nil, translateLookupError(err)
 	}
 	until := now + int64(cacheTTL)
+	if cached {
+		// Do not mark unsynced NFS client-cache attributes fresh so a failed
+		// unlink (EISDIR, EPERM, EROFS, EBUSY) never leaks stale metadata to
+		// subsequent stat or open calls.
+		until = 0
+	}
 	if child != nil {
 		if child.inode.matches(e) {
-			child.inode.commitMeta(e, seq, until)
+			if !cached {
+				child.inode.commitMeta(e, seq, until)
+			}
 			return child, &e, nil
 		}
 		fs.dropLocked(child)
@@ -233,7 +236,9 @@ func (fs *filesystem) stepReadLocked(ctx context.Context, rp *vfs.ResolvingPath,
 		return nil, false, false, nil
 	}
 	if !child.inode.metaFresh(now) {
-		return nil, false, false, nil
+		if rp.Final() || !child.inode.isDir() || !child.inode.identityFresh(now) {
+			return nil, false, false, nil
+		}
 	}
 	if err := rp.CheckMount(ctx, &child.vfsd); err != nil {
 		return nil, false, true, err
@@ -270,7 +275,7 @@ func (fs *filesystem) resolveReadLocked(ctx context.Context, rp *vfs.ResolvingPa
 			}
 			d = next
 		}
-		if d == start && !d.dead && !d.inode.metaFresh(fs.ws.nowNano()) {
+		if !d.dead && !d.inode.metaFresh(fs.ws.nowNano()) {
 			return d, false, nil
 		}
 	}
@@ -285,7 +290,6 @@ func (fs *filesystem) resolveReadLocked(ctx context.Context, rp *vfs.ResolvingPa
 //
 // Preconditions: fs.mu is held for writing.
 func (fs *filesystem) resolveFromLocked(ctx context.Context, rp *vfs.ResolvingPath, cur *dentry) (*dentry, error) {
-	start := rp.Start().Impl().(*dentry)
 	d := cur
 	if d.inode.isSymlink() && rp.Done() && rp.ShouldFollowSymlink() {
 		if _, err := rp.HandleSymlink(d.inode.snapshot().attr.Symlink); err != nil {
@@ -299,10 +303,8 @@ func (fs *filesystem) resolveFromLocked(ctx context.Context, rp *vfs.ResolvingPa
 			}
 			d = next
 		}
-		if d == start {
-			if err := fs.refreshLocked(d); err != nil {
-				return nil, err
-			}
+		if err := fs.refreshLocked(d); err != nil {
+			return nil, err
 		}
 	}
 	if rp.MustBeDir() && !d.inode.isDir() {
@@ -555,10 +557,11 @@ func (fs *filesystem) maybePruneLocked() {
 }
 
 // attachChildLocked creates the dentry for entry e below parent. A non-zero
-// until marks the metadata of a new inode as valid up to that time.
+// until marks the metadata of a new inode as valid up to that time and updates
+// any existing live hard-link inode with e.
 func (fs *filesystem) attachChildLocked(parent *dentry, name, rel string, e entry, until int64) *dentry {
 	fs.maybePruneLocked()
-	ino := fs.inodeForLocked(e, rel)
+	ino := fs.inodeForLocked(e, rel, until != 0)
 	fresh := ino.refs == 0
 	d := fs.newDentryLocked(parent, name, rel, ino)
 	if fresh && until != 0 {
