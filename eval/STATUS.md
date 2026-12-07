@@ -193,3 +193,12 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Branch `gpu-ext` (30e82324, pushed to fork), from v0.35: the extension (flags, env var, driver resolution with hint, host probe, AttachKernel registering nvproxy with guest device files via `Options.DeviceFileMinors`), unit tests, seams for the two nvproxy edits (audit budget 4.43% of 4.50%). Build: `go -C ext build -tags ext_nvproxy,nvproxy ./cmd/rungvx`.
 - Not done on `gpu-ext`: lockdown declarations (wait for #380), so GPU runs under lockdown cannot open devices yet; the Linux-only nvproxy unit test has not run on the test host; phase8/phase9 need switching to the ext binary once lockdown lands.
 - Next: on the maintainer's reply, implement the agreed `ExtensionLockdown` fields in core plus the Landlock-active check, wire them in `gpu-ext`, rerun phase8/phase9, then open a draft PR. Possible follow-up: a `rungvx gpu-check` command to test a chosen driver version.
+
+## #376 merged (2026-12-07)
+
+- The maintainer pushed fixes to `pr/hostfs-nfs-perf` (seccomp scoping of the cached statx, cached unlink only with `perms=host`, parent refresh on every unlink, shared dirent loop) and squash-merged it into upstream main as `6ff24a60`. `eval` has the pre-squash branch merged at `4e496c88`.
+- phase5 at 4e496c88 (measured, 10k files, medians): create host 24657 ms, gvx default 23676, gvx `perms=host` 25686; unlink host 20587, default 27069 (1.31x), `perms=host` 23694 (1.15x). Host unlink alone ranged 19.8 to 24.5 s, so differences under about 15% are noise.
+- phase5c at 4e496c88 (measured, N=1000, 3 reps, NFS calls per file): create CREATE + SETATTR (2, host LOOKUP + CREATE); unlink REMOVE + 0.05 to 0.22 GETATTR (parent refresh); stat after create 0.74 to 0.80 GETATTR (known, parked item 3).
+- The maintainer's new test `TestUnlinkReadsCachedAttributesInPermHost/virtual` failed on the test host every run and passed in a kernel 7.0 container. Cause (measured with a diagnostic test): on kernel 6.8 ext4 `noRepeatedKeys` rejects the volume, so `.gvx_meta` keys records by path (`pathKeys=true`) though statx returns a birth time; the test assumed inode keys. Reported on #376; fixed by `58f52d98` (`!ws.pathKeys` guard). Verified on the test host at upstream main 87420c53 (3/3 pass).
+- Consequence (source + measured): on this host, local ext4 workspaces key by path too, so guest metadata does not follow a host-side hard link or rename. NFS was always path keyed.
+- Next: rebuild `eval` on the next upstream tag that includes `6ff24a60`.
