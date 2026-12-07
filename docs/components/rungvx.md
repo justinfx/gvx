@@ -170,6 +170,7 @@ This table maps every registered subcommand to its implementing function and fil
 | `--entrypoint` | `Entrypoint`, `EntrypointSet`. Only `run` registers it. | `run_flags.go` |
 | `-u`, `--user` | `User` | `run_flags.go` |
 | `--umask` | `Umask` | `run_flags.go` |
+| `--gpus`, `--gpu-driver-version`, `--gpu-caps` | `GPUs`, `GPUDriverVersion`, `GPUCaps` (prototype, `-tags nvproxy`) | `run_flags.go` |
 | `-h`, `--hostname` | `Hostname` | `run_flags.go` |
 | `--name` | `Name` | `run_flags.go` |
 | `-m`, `--memory`, `--cpus`, `--pids-limit` | `Resources.MemoryBytes`, `Resources.CPUMillis`, `Resources.PidsLimit` | `run_flags.go` |
