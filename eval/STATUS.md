@@ -202,3 +202,12 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - The maintainer's new test `TestUnlinkReadsCachedAttributesInPermHost/virtual` failed on the test host every run and passed in a kernel 7.0 container. Cause (measured with a diagnostic test): on kernel 6.8 ext4 `noRepeatedKeys` rejects the volume, so `.gvx_meta` keys records by path (`pathKeys=true`) though statx returns a birth time; the test assumed inode keys. Reported on #376; fixed by `58f52d98` (`!ws.pathKeys` guard). Verified on the test host at upstream main 87420c53 (3/3 pass).
 - Consequence (source + measured): on this host, local ext4 workspaces key by path too, so guest metadata does not follow a host-side hard link or rename. NFS was always path keyed.
 - Next: rebuild `eval` on the next upstream tag that includes `6ff24a60`.
+
+## eval rebuilt on v0.36.10002026113000 (2026-12-08)
+
+- v0.36 has #376 and #388. #388 (closes #383) defers the KVM mmap trap to lockdown, and switches Linux `--backend=auto` to systrap (source). KVM now needs `--backend=kvm`.
+- `eval` = v0.36 + `CLAUDE.md` + `eval/` + `gpu-nvproxy` (the only feature branch left). The v0.35 `eval` is tag `eval-v35`. The `run_flags.go` conflict was resolved as in `eval-v35`. v0.36 added a test that every run flag is documented, so the prototype GPU flags got a row in `docs/components/rungvx.md`.
+- Eval scripts: `RUNGVX` defaults to `bin/rungvx-kvm` so results stay comparable with earlier KVM runs; `UPSTREAM_TAG` defaults to v0.36. `bin/rungvx-upstream` uses `auto`, which is now systrap.
+- `gpu-ext` rebased onto v0.36 (c930e663). ext builds for linux/amd64, linux/arm64, darwin/arm64; ext unit tests pass on macOS; the Linux nvproxy and extension tests pass in a Linux container; upstream audit 4.43% of 4.50%.
+- Checks on `eval` (dev machine): Linux build (with and without `-tags nvproxy`), vet, `pkg/rungvx` tests pass.
+- Next: on the test host, phase3b to verify the #388 startup fix (KVM vs systrap), then phase5/5c, phase8/phase9 for GPU.
