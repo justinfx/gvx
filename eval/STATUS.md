@@ -180,3 +180,7 @@ Warm `run true` p50: v0.34 tag systrap 49 ms; old eval systrap 49, KVM 131; main
 ## eval rebuilt on v0.35.10002026113000
 
 v0.35 contains #373, #374, #375, #377. `eval` = v0.35 + harness + `pr/hostfs-nfs-perf` + `gpu-nvproxy`. Code identical to eval-next. Old eval kept as tag `eval-v34`.
+
+## Startup regression confirmed (phase3b at f53253dc)
+
+Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 ms (noisy, p95 398; 193 in the earlier run); v0.35 with `forceMappingEntireAddressSpace = false` 48 / 121 ms (measured). The full address-space mapping in `pkg/sentry/platform/kvm/machine_nocgo_xplat.go` accounts for the whole KVM regression. The nomap build still ran `run true` (helper death from the seccomp mmap trap not hit in this case; not checked with exec/serve helpers).
