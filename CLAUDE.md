@@ -6,7 +6,7 @@ This fork evaluates gvx as an unprivileged sandbox runner on Linux workstations 
 
 - Feature branches start from the tested upstream tag and hold one change each, ready for an upstream PR. Current base: upstream tag `v0.35.10002026113000` (has #373, #374, #375, #377 merged). The v0.34 `eval` is tag `eval-v34`; the v0.31 `eval` is kept as `eval-v31`; the pre-squash v0.34 `eval` (which the commit ids in STATUS.md point into) is tag `eval-v34-presquash`. Old per-patch branches were deleted after the squash; the backlog names below are the original patch names.
 - `eval` = the upstream tag + this file + `eval/` + merges of the feature branches. Build and test from `eval`. Never send it upstream. Rebuild it from scratch when moving to a new upstream tag.
-- Upstream PR branches: merged in v0.35: `pr/kvm` (#373), `pr/hostfs-symlinks` (#374), `pr/user-host` (#375), `pr/overlay-host-lower` (#377). Still open: `pr/hostfs-nfs-perf` (#376). Prototype, not a PR: `gpu-nvproxy` (issue #380). Drafts of their descriptions live in `eval/pr-drafts/` (git-ignored locally).
+- Upstream PR branches: merged in v0.35: `pr/kvm` (#373), `pr/hostfs-symlinks` (#374), `pr/user-host` (#375), `pr/overlay-host-lower` (#377). Still open: `pr/hostfs-nfs-perf` (#376). Prototype, not a PR: `gpu-nvproxy` (issue #380). Upstream-shaped rewrite in progress: `gpu-ext` (ext extension, waits on the #380 lockdown design). Drafts of their descriptions live in `eval/pr-drafts/` (git-ignored locally).
 - `upstream` remote: https://github.com/gfire-sigs/gvx
 
 ## Workflow (two machines)

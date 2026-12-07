@@ -184,3 +184,12 @@ v0.35 contains #373, #374, #375, #377. `eval` = v0.35 + harness + `pr/hostfs-nfs
 ## Startup regression confirmed (phase3b at f53253dc)
 
 Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 ms (noisy, p95 398; 193 in the earlier run); v0.35 with `forceMappingEntireAddressSpace = false` 48 / 121 ms (measured). The full address-space mapping in `pkg/sentry/platform/kvm/machine_nocgo_xplat.go` accounts for the whole KVM regression. The nomap build still ran `run true` (helper death from the seccomp mmap trap not hit in this case; not checked with exec/serve helpers).
+
+## Upstream issues and GPU plan (2026-12-07)
+
+- #383 posted: KVM warm startup cost of the full address-space mapping (measurements only).
+- #380 maintainer requirements for GPU support: integration in `ext/extensions/nvproxy` (nvproxy and its `linux && nvproxy` tag stay in root); declarative `ExtensionLockdown` fields, no raw BPF from extensions; no silent driver substitution (explicit version, error with closest-version hint); nvproxy excluded from the default release binary; `/dev`-relative opens only when Landlock (ABI v5+) is active.
+- Our proposal posted on #380 (draft `eval/pr-drafts/gpu-spi-proposal.md`): `ExtensionLockdown.HostDevices` and `DeviceFilters`, SPIVersion 2, `GVX_GPU_DRIVER_VERSION` as a per-host alternative to the flag, GPU strictly opt-in per run with `--gpus`. Waiting for the maintainer's answer.
+- Branch `gpu-ext` (30e82324, pushed to fork), from v0.35: the extension (flags, env var, driver resolution with hint, host probe, AttachKernel registering nvproxy with guest device files via `Options.DeviceFileMinors`), unit tests, seams for the two nvproxy edits (audit budget 4.43% of 4.50%). Build: `go -C ext build -tags ext_nvproxy,nvproxy ./cmd/rungvx`.
+- Not done on `gpu-ext`: lockdown declarations (wait for #380), so GPU runs under lockdown cannot open devices yet; the Linux-only nvproxy unit test has not run on the test host; phase8/phase9 need switching to the ext binary once lockdown lands.
+- Next: on the maintainer's reply, implement the agreed `ExtensionLockdown` fields in core plus the Landlock-active check, wire them in `gpu-ext`, rerun phase8/phase9, then open a draft PR. Possible follow-up: a `rungvx gpu-check` command to test a chosen driver version.
