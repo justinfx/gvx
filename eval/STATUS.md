@@ -172,3 +172,11 @@ Measured 2026-12-07 on the test host, RUNGVX = kvm wrapper unless noted.
 - phase6 up-perms: the v0.34 tag rejects perms= on an overlay (expected, #377 adds it).
 - phase3 KVM: warm `run true` p50 175 ms (was 108 ms at v0.34 eval): regression, cause not yet known. fork/exec 3635 vs host 2914 ms (1.25x, was 2.17x); 500k syscalls 729 vs 1660 ms (0.44x); --cpus 2 enforced (1769 vs 979 ms).
 - phase5 (gvx and gvx-patched rows are both the patched binary, virtual vs perms=host; no upstream column): create 0.99x host, unlink 1.05x, stat 1.12x, scandir 1.5x, warm walk 6.8x, cold go build 1.89x.
+
+## Startup regression (phase3b, measured at 7345d1e6)
+
+Warm `run true` p50: v0.34 tag systrap 49 ms; old eval systrap 49, KVM 131; maintainer's #373 head systrap 48, KVM 193; upstream main (v0.35) KVM 191; eval-next KVM 195. Systrap unchanged; KVM +60 ms from the maintainer's #373 changes. Suspect (inference): `machine_nocgo_xplat.go` sets `forceMappingEntireAddressSpace = true` (replaces the seccomp mmap trap that killed pre-lockdown helpers). Not yet confirmed.
+
+## eval rebuilt on v0.35.10002026113000
+
+v0.35 contains #373, #374, #375, #377. `eval` = v0.35 + harness + `pr/hostfs-nfs-perf` + `gpu-nvproxy`. Code identical to eval-next. Old eval kept as tag `eval-v34`.
