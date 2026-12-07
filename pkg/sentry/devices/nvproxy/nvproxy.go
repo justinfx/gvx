@@ -324,10 +324,25 @@ func openHostDevFile(ctx context.Context, relpath string, useDevGofer bool, open
 		return int32(hostFD), containerName, nil
 	}
 	abspath := filepath.Join("/dev", relpath)
-	hostFD, err := unix.Openat(-1, abspath, int(openFlags&unix.O_ACCMODE|unix.O_NOFOLLOW), 0)
+	hostFD, err := openHostDev(relpath, openFlags)
 	if err != nil {
 		ctx.Warningf("nvproxy: failed to open host %s: %v", abspath, err)
 		return -1, "", err
 	}
 	return int32(hostFD), "", nil
+}
+
+// HostDevDirFD, when non-negative, is a descriptor of the host /dev directory.
+// Without a device gofer, host device files are then opened relative to it,
+// so an embedder that confines opens to pinned directory descriptors can
+// still serve them. Set it before Register; it is never closed here.
+var HostDevDirFD = -1
+
+// openHostDev opens the host device file /dev/relpath.
+func openHostDev(relpath string, openFlags uint32) (int, error) {
+	flags := int(openFlags&unix.O_ACCMODE | unix.O_NOFOLLOW | unix.O_CLOEXEC)
+	if HostDevDirFD >= 0 {
+		return unix.Openat(HostDevDirFD, relpath, flags, 0)
+	}
+	return unix.Openat(-1, filepath.Join("/dev", relpath), flags, 0)
 }

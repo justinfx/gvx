@@ -439,3 +439,25 @@ func TestRunFlagsMountSymlinksHost(t *testing.T) {
 		t.Fatalf("Mounts = %+v, want %+v", rc.cfg.Mounts, want)
 	}
 }
+
+func TestRunFlagsGPUs(t *testing.T) {
+	rc, _, done, stderr := parse(t, "--gpus=all", "--gpu-driver-version=570.195.03", "--gpu-caps=compute,utility,video", "-image=x")
+	if done {
+		t.Fatalf("parse --gpus=all ended: %s", stderr)
+	}
+	if !rc.cfg.GPUs || rc.cfg.GPUDriverVersion != "570.195.03" || rc.cfg.GPUCaps != "compute,utility,video" {
+		t.Fatalf("GPU config = %v %q %q", rc.cfg.GPUs, rc.cfg.GPUDriverVersion, rc.cfg.GPUCaps)
+	}
+	if rc, _, done, _ := parse(t, "-image=x"); done || rc.cfg.GPUs {
+		t.Fatalf("default GPUs = %v (done=%v), want false", rc.cfg.GPUs, done)
+	}
+	for _, args := range [][]string{
+		{"--gpus=0", "-image=x"},
+		{"--gpu-caps=compute", "-image=x"},
+		{"--gpu-driver-version=570.195.03", "-image=x"},
+	} {
+		if _, _, done, _ := parse(t, args...); !done {
+			t.Errorf("parse %v accepted the flags", args)
+		}
+	}
+}

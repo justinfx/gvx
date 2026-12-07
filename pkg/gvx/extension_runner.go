@@ -462,6 +462,7 @@ func (s *Sandbox) closeWithExtensions(done chan struct{}, stopTimeout time.Durat
 		s.ckptFiles = nil
 	}
 	s.closeServeMounts()
+	s.closeGPU()
 
 	if s.natPolicy != nil {
 		s.natPolicy.Close()
