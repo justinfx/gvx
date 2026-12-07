@@ -61,6 +61,7 @@ type Sandbox struct {
 	cfg          Config
 	plat         platform.Platform
 	platName     string
+	gpu          *gpuState
 	fallbackFrom error
 	// featureSet holds the CPU features that New gives to a fresh kernel: the
 	// guest features of plat, limited to Config.CPUProfile. A restored kernel
@@ -302,6 +303,10 @@ func New(ctx context.Context, cfg Config) (_ *Sandbox, retErr error) {
 		return cleanup(err)
 	}
 
+	if err := sb.openGPU(); err != nil {
+		return cleanup(err)
+	}
+
 	if err := sb.initOCILayers(ctx); err != nil {
 		return cleanup(err)
 	}
@@ -493,7 +498,7 @@ func (s *Sandbox) lockdownOptions() hostlockdown.Options {
 	}
 	opts := hostlockdown.Options{
 		CPUQuotaMillis:       s.cfg.Resources.CPUMillis,
-		Mounts:               s.hostMounts(),
+		Mounts:               append(s.hostMounts(), s.gpuHostMounts()...),
 		AllowOutboundNet:     s.cfg.NetworkMode == NetModeNAT,
 		PrewarmNetwork:       s.cfg.NetworkMode == NetModeLink,
 		AllowBindAttach:      s.cfg.AllowBindAttach,
@@ -1027,6 +1032,7 @@ func (s *Sandbox) Close() error {
 	s.closeUnixForwards()
 	s.mu.Lock()
 	s.closeServeMounts()
+	s.closeGPU()
 
 	if s.cfg.ControlListener != nil {
 		if err := s.cfg.ControlListener.Close(); err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, net.ErrClosed) {

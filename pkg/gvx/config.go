@@ -285,6 +285,22 @@ type Config struct {
 	// Platform selects the execution backend ("auto", "whpx", "hvf", "kvm", or "systrap").
 	Platform PlatformType
 
+	// GPUs passes every host NVIDIA GPU to the guest through nvproxy. It
+	// needs a Linux build with -tags nvproxy. The guest must see the host
+	// driver's user-space libraries (libcuda, libnvidia-ml, nvidia-smi),
+	// usually through bind mounts.
+	GPUs bool
+
+	// GPUDriverVersion overrides the driver version used to pick the nvproxy
+	// ABI, such as "570.195.03" for a newer patch release on the same branch.
+	// Empty uses the host driver version.
+	GPUDriverVersion string
+
+	// GPUCaps is the comma-separated list of NVIDIA driver capabilities
+	// exposed to the guest, as in NVIDIA_DRIVER_CAPABILITIES. Empty means
+	// "compute,utility".
+	GPUCaps string
+
 	// AllowUnconfinedSystrap permits PlatformAuto on Windows to fall back to
 	// PlatformSystrap when whpx is unavailable. Windows offers no kernel
 	// syscall trap for stub processes, so untrusted workloads require whpx.

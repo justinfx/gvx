@@ -58,6 +58,12 @@ type HostMount struct {
 	// is not a regular file. Apply accepts a symbolic link to a regular file.
 	// The lockdown does not allow access to the parent directory by path.
 	File bool
+
+	// Device marks Path as one character device. It is treated like a file
+	// mount, and on Linux it also allows ioctl(2) on the device when the
+	// running Landlock ABI restricts device ioctls. Apply refuses the mount
+	// when Path is not a character device.
+	Device bool
 }
 
 // Options configures the host OS lockdown boundary.
@@ -290,12 +296,18 @@ func validateMounts(mounts []HostMount) error {
 		if filepath.Dir(abs) == abs {
 			return fmt.Errorf("hostlockdown: mount %q is the root of a file system and would allow every host file", m.Path)
 		}
-		if !m.File {
+		if !m.File && !m.Device {
 			continue
 		}
 		info, err := os.Stat(abs)
 		if err != nil {
 			return fmt.Errorf("hostlockdown: stat file mount %q: %w", m.Path, err)
+		}
+		if m.Device {
+			if info.Mode()&os.ModeCharDevice == 0 {
+				return fmt.Errorf("hostlockdown: device mount %q is not a character device", m.Path)
+			}
+			continue
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("hostlockdown: file mount %q is not a regular file", m.Path)

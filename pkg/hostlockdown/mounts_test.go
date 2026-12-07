@@ -100,3 +100,22 @@ func TestValidateMountsFileMountMissingFileWrapsNotExist(t *testing.T) {
 		t.Fatalf("validateMounts(missing file) = %v, want ErrNotExist", err)
 	}
 }
+
+func TestValidateMountsDevice(t *testing.T) {
+	if _, err := os.Stat("/dev/null"); err != nil {
+		t.Skip("no /dev/null")
+	}
+	if err := validateMounts([]HostMount{{Path: "/dev/null", Device: true}}); err != nil {
+		t.Fatalf("device mount of /dev/null: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMounts([]HostMount{{Path: file, Device: true}}); err == nil {
+		t.Fatal("device mount of a regular file was accepted")
+	}
+	if err := validateMounts([]HostMount{{Path: "/dev/null", File: true}}); err == nil {
+		t.Fatal("file mount of a character device was accepted")
+	}
+}

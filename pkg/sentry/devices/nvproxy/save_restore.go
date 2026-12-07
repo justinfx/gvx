@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"z.gfire.dev/gvx/internal/xsys/unix"
 	"z.gfire.dev/gvx/pkg/abi/nvgpu"
 	"z.gfire.dev/gvx/pkg/context"
 	"z.gfire.dev/gvx/pkg/devutil"
@@ -370,7 +369,7 @@ func openHostDevFileForRestore(ctx goContext.Context, relpath string, useDevGofe
 		return int32(hostFD)
 	}
 	abspath := filepath.Join("/dev", relpath)
-	hostFD, err := unix.Openat(-1, abspath, int(openFlags&unix.O_ACCMODE|unix.O_NOFOLLOW), 0)
+	hostFD, err := openHostDev(relpath, openFlags)
 	if err != nil {
 		panic(fmt.Sprintf("failed to open host %s: %v", abspath, err))
 	}
