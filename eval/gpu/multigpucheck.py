@@ -139,9 +139,12 @@ def nccl():
     ok("nccl_init", world=world, ms=init_ms, total_ms=ms(t0))
     for size, us, busbw in rows:
         ok(f"allreduce_{size >> 20}mb", us=us, busbw_gbs=busbw)
+    ok("nccl_workers", exitcodes=",".join(str(p.exitcode) for p in procs))
 
 
 def main():
+    import faulthandler
+    faulthandler.enable()
     mode = sys.argv[1] if len(sys.argv) > 1 else "devices"
     os.environ.setdefault("NCCL_DEBUG", "WARN")
     fn = {"devices": devices, "p2p": p2p, "nccl": nccl}.get(mode)
@@ -153,6 +156,7 @@ def main():
     except Exception as e:
         fail(mode, e)
         sys.exit(1)
+    ok("end", mode=mode)
 
 
 if __name__ == "__main__":

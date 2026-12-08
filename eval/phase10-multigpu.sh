@@ -53,7 +53,7 @@ MAIN_PID=$BASHPID
 trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD"' EXIT
 
 now_ms() { date +%s%3N; }
-show() { grep -E '^(OK|FAIL)|Error|error' | grep -v '^gvx: warning:' | head -20 | cut -c1-240 | sed 's/^/    /'; }
+show() { grep -E '^(OK|FAIL)|Error|error|Fatal|signal|Bus' | grep -v '^gvx: warning:' | head -20 | cut -c1-240 | sed 's/^/    /'; }
 r() {
   local c=$1 n=$2 s e o rc; shift 2
   s=$(now_ms); o=$(timeout "$TIMEOUT" "$@" </dev/null 2>&1); rc=$?; e=$(now_ms)
