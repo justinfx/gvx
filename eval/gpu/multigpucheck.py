@@ -70,6 +70,8 @@ def p2p():
 
 
 def _nccl_worker(rank, world, init_file, sizes, q):
+    import faulthandler
+    faulthandler.enable(all_threads=True)
     import torch
     import torch.distributed as dist
 
@@ -144,7 +146,7 @@ def nccl():
 
 def main():
     import faulthandler
-    faulthandler.enable()
+    faulthandler.enable(all_threads=True)
     mode = sys.argv[1] if len(sys.argv) > 1 else "devices"
     os.environ.setdefault("NCCL_DEBUG", "WARN")
     fn = {"devices": devices, "p2p": p2p, "nccl": nccl}.get(mode)

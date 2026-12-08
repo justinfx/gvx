@@ -53,7 +53,7 @@ MAIN_PID=$BASHPID
 trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD"' EXIT
 
 now_ms() { date +%s%3N; }
-show() { grep -E '^(OK|FAIL)|Error|error|Fatal|signal|Bus' | grep -v '^gvx: warning:' | head -20 | cut -c1-240 | sed 's/^/    /'; }
+show() { grep -E '^(OK|FAIL)|Error|error|Fatal|signal|Bus|^  File |^(Current thread|Thread 0x)' | grep -v '^gvx: warning:' | head -40 | cut -c1-240 | sed 's/^/    /'; }
 r() {
   local c=$1 n=$2 s e o rc; shift 2
   s=$(now_ms); o=$(timeout "$TIMEOUT" "$@" </dev/null 2>&1); rc=$?; e=$(now_ms)
@@ -145,6 +145,10 @@ for c in $CASES; do
     gvx_cmd "$c" -e NCCL_DEBUG=WARN
     r "$c" p2p "${G[@]}" "$PYG" /opt/multigpucheck.py p2p
     r "$c" nccl "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
+    # Same run with NCCL's /dev/shm transport off (ranks pass data through
+    # host memory instead), to tell whether the exit-time SIGBUS comes from it.
+    gvx_cmd "$c" -e NCCL_DEBUG=WARN -e NCCL_SHM_DISABLE=1
+    r "$c" nccl_noshm "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
   fi
 
   # Concurrency: a single run for reference, then two at once.
