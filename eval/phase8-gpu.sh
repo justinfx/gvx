@@ -55,7 +55,10 @@ now_ms() { date +%s%3N; }
 r() {
   local c=$1 n=$2 s e o rc; shift 2
   s=$(now_ms); o=$("$@" </dev/null 2>&1); rc=$?; e=$(now_ms)
-  printf 'R\t%s\t%s\t%s\t%s\t%s\n' "$c" "$n" "$rc" "$((e - s))" "$(printf '%s' "$o" | tr '\n' ' ' | cut -c1-220)"
+  # The Landlock v4 warning is shown as warn=v4 so the row keeps the result.
+  local w=""; case $o in *"gvx: warning: extension host devices under Landlock"*) w="warn=v4 " ;; esac
+  o=$(printf '%s\n' "$o" | grep -v '^gvx: warning: extension host devices under Landlock')
+  printf 'R\t%s\t%s\t%s\t%s\t%s\n' "$c" "$n" "$rc" "$((e - s))" "$w$(printf '%s' "$o" | tr '\n' ' ' | cut -c1-220)"
 }
 
 echo "image=$GPU_IMAGE cases=$CASES abi=$ABI_VERSION mb=$MB"

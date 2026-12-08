@@ -211,3 +211,12 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - `gpu-ext` rebased onto v0.36 (c930e663). ext builds for linux/amd64, linux/arm64, darwin/arm64; ext unit tests pass on macOS; the Linux nvproxy and extension tests pass in a Linux container; upstream audit 4.43% of 4.50%.
 - Checks on `eval` (dev machine): Linux build (with and without `-tags nvproxy`), vet, `pkg/rungvx` tests pass.
 - Next: on the test host, phase3b to verify the #388 startup fix (KVM vs systrap), then phase5/5c, phase8/phase9 for GPU.
+
+## GPU extension on real hardware (2026-12-09)
+
+- #380: maintainer approved the SPI v2 design (`HostDevices`, `DeviceFilters`, Landlock ABI v5 required under lockdown). Implemented on `gpu-ext` (7b10325e core, 850f378c extension). The test host's kernel 6.8 has Landlock ABI v4, so v5 would refuse `--gpus` under lockdown on every studio machine. Asked on #380 for an explicit opt-in for v4; implemented ahead of the answer as 147cb5e4 (`Config.DeviceLandlockV4`, set by `GVX_GPU_ALLOW_LANDLOCK_V4=1`, warns on each run), easy to drop if refused.
+- Security note (source + inference): on v4, Landlock still limits opens to the granted device paths and seccomp limits ioctl command numbers, but an allowed command is not scoped to one device; v5 IOCTL_DEV closes that.
+- `eval/build.sh` builds `bin/rungvx-ext` from `origin/gpu-ext`; phase8/phase9 use it under lockdown with the v4 opt-in (`GPU_BIN`, `LOCKDOWN` override).
+- phase8 at a09b45bd, gpu-ext 147cb5e4, kernel 6.8, lockdown on (measured): without `--gpu-driver-version` refused with the closest-version hint (570.195.03 for host 570.211.01); with it, devices, nvidia-smi and the CUDA round trip OK on systrap and KVM, each with the v4 warning; no devices without `--gpus`.
+- phase9 same build (measured, second run), host / KVM / systrap: matmul 13.5 / 9.5 / 7.1 TFLOPS; train step 12.7 / 19.7 / 30.7 ms; tiny launch 4.4 / 5.6 / 6.5 us; pinned HtoD 23.0 / 23.4 / 20.5 GB/s; whole script 6.4 / 8.7 / 14.2 s. Within noise of the in-core prototype (ffe2be97), so the extension shape and the lockdown cost nothing measurable.
+- Next: multi-GPU render node (phase8/phase9, then NCCL across GPUs, concurrent sandboxes, a graphics check); on the #380 answer, keep or drop 147cb5e4, then open the draft PR (draft text in `eval/pr-drafts/gpu-ext-pr.md`).
