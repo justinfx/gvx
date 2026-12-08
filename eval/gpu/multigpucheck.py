@@ -20,8 +20,8 @@ def ms(t0):
     return round((time.perf_counter() - t0) * 1000, 1)
 
 
-def ok(name, **kv):
-    print(f"OK {name} " + " ".join(f"{k}={v}" for k, v in kv.items()), flush=True)
+def ok(label, **kv):
+    print(f"OK {label} " + " ".join(f"{k}={v}" for k, v in kv.items()), flush=True)
 
 
 def fail(name, e):
