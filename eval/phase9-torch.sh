@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 9: a small PyTorch workload on the GPU inside gvx (--gpus=all prototype).
+# Phase 9: a small PyTorch workload on the GPU inside gvx (nvproxy extension from gpu-ext).
 #
 # Runs eval/gpu/torchcheck.py (cuBLAS matmul, cuDNN conv, 50 training steps of
 # a small CNN, 20k tiny kernel launches, pinned copies) on the host and in gvx.
@@ -14,7 +14,8 @@
 #
 # Optional env: CASES (default "systrap kvm"), ABI_VERSION (default
 # 570.195.03), HOST_PYTHON (default python3), TORCH_IMAGE, TIMEOUT (seconds
-# per run, default 900).
+# per run, default 900), GPU_BIN, LOCKDOWN (default true),
+# GVX_GPU_ALLOW_LANDLOCK_V4 (default 1).
 #
 # Writes nothing outside a fresh directory under the tmp allocation, removed
 # at exit.
@@ -26,8 +27,15 @@ set -u
 
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 need IMAGE SAFE_TMP NO_WRITE_PREFIX
-GVX="$EVAL_DIR/bin/rungvx-gpu"
+# GPU_BIN: bin/rungvx-ext (the gpu-ext extension, default) or bin/rungvx-gpu
+# (the old in-core prototype on eval).
+GVX=${GPU_BIN:-$EVAL_DIR/bin/rungvx-ext}
 [ -x "$GVX" ] || { echo "FATAL: $GVX missing (run eval/build.sh)"; exit 1; }
+# The extension refuses --gpus under lockdown below Landlock ABI v5 unless this
+# is set; with v4 it runs with a warning. LOCKDOWN=false runs without lockdown.
+export GVX_GPU_ALLOW_LANDLOCK_V4=${GVX_GPU_ALLOW_LANDLOCK_V4:-1}
+LOCKDOWN=${LOCKDOWN:-true}
+LK=(); [ "$LOCKDOWN" = true ] || LK=(-lockdown=false)
 command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit 1; }
 
 CASES=${CASES:-"systrap kvm"}
@@ -55,6 +63,8 @@ r() {
 
 echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=$ABI_VERSION"
 "$GVX" version </dev/null | head -1
+[ -r "$EVAL_DIR/bin/GPU_EXT_COMMIT" ] && echo "gpu-ext=$(cat "$EVAL_DIR/bin/GPU_EXT_COMMIT")"
+echo "kernel=$(uname -r) landlock_lsm=$(cat /sys/kernel/security/lsm 2>/dev/null | tr , ' ' | grep -qw landlock && echo on || echo off) lockdown=$LOCKDOWN allow_v4=$GVX_GPU_ALLOW_LANDLOCK_V4"
 nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
 
 V=()
@@ -104,7 +114,7 @@ for c in $CASES; do
     systrap|kvm) B=(--backend="$c") ;;
     *) echo "unknown case $c"; continue ;;
   esac
-  G=("$GVX" run "${B[@]}" --gpus=all --gpu-driver-version="$ABI_VERSION" "${ENVM[@]}" "${V[@]}" "${RUN[@]}")
+  G=("$GVX" run "${LK[@]}" "${B[@]}" --gpus=all --gpu-driver-version="$ABI_VERSION" "${ENVM[@]}" "${V[@]}" "${RUN[@]}")
   # Run twice: the first includes cold loads (and an image pull with TORCH_IMAGE).
   r "$c" torch1 "${G[@]}"
   r "$c" torch2 "${G[@]}"

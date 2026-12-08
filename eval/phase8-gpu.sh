@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 8: NVIDIA GPU inside gvx through nvproxy (--gpus=all prototype).
+# Phase 8: NVIDIA GPU inside gvx through nvproxy (nvproxy extension from gpu-ext).
 #
 # The guest gets the host driver's user-space pieces as read-only file
 # mounts at the same paths: nvidia-smi, libcuda.so.1, libnvidia-ml.so.1 and
@@ -13,7 +13,8 @@
 # whether the host driver version is accepted as is.
 #
 # Optional env: CASES (default "noabi systrap kvm"), ABI_VERSION (default
-# 570.195.03), MB (default 256), GPU_IMAGE (default IMAGE).
+# 570.195.03), MB (default 256), GPU_IMAGE (default IMAGE), GPU_BIN,
+# LOCKDOWN (default true), GVX_GPU_ALLOW_LANDLOCK_V4 (default 1).
 #
 # Writes only in a fresh directory under the tmp allocation (the cudacheck
 # binary), removed at exit.
@@ -25,8 +26,15 @@ set -u
 
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 need IMAGE SAFE_TMP NO_WRITE_PREFIX
-GVX="$EVAL_DIR/bin/rungvx-gpu"
+# GPU_BIN: bin/rungvx-ext (the gpu-ext extension, default) or bin/rungvx-gpu
+# (the old in-core prototype on eval).
+GVX=${GPU_BIN:-$EVAL_DIR/bin/rungvx-ext}
 [ -x "$GVX" ] || { echo "FATAL: $GVX missing (run eval/build.sh)"; exit 1; }
+# The extension refuses --gpus under lockdown below Landlock ABI v5 unless this
+# is set; with v4 it runs with a warning. LOCKDOWN=false runs without lockdown.
+export GVX_GPU_ALLOW_LANDLOCK_V4=${GVX_GPU_ALLOW_LANDLOCK_V4:-1}
+LOCKDOWN=${LOCKDOWN:-true}
+LK=(); [ "$LOCKDOWN" = true ] || LK=(-lockdown=false)
 command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit 1; }
 command -v cc >/dev/null || { echo "FATAL: cc not on PATH"; exit 1; }
 
@@ -52,6 +60,8 @@ r() {
 
 echo "image=$GPU_IMAGE cases=$CASES abi=$ABI_VERSION mb=$MB"
 "$GVX" version </dev/null | head -1
+[ -r "$EVAL_DIR/bin/GPU_EXT_COMMIT" ] && echo "gpu-ext=$(cat "$EVAL_DIR/bin/GPU_EXT_COMMIT")"
+echo "kernel=$(uname -r) landlock_lsm=$(cat /sys/kernel/security/lsm 2>/dev/null | tr , ' ' | grep -qw landlock && echo on || echo off) lockdown=$LOCKDOWN allow_v4=$GVX_GPU_ALLOW_LANDLOCK_V4"
 nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
 ls -l /dev/nvidia* 2>&1 | sed 's/^/  host: /'
 
@@ -83,11 +93,11 @@ for c in $CASES; do
     systrap|kvm) B=(--backend="$c"); A=(--gpu-driver-version="$ABI_VERSION") ;;
     *) echo "unknown case $c"; continue ;;
   esac
-  G=("$GVX" run "${B[@]}" --gpus=all "${A[@]}" "${V[@]}" "$GPU_IMAGE")
+  G=("$GVX" run "${LK[@]}" "${B[@]}" --gpus=all "${A[@]}" "${V[@]}" "$GPU_IMAGE")
   r "$c" devs "${G[@]}" sh -c "$GUEST"
   r "$c" nvidia_smi "${G[@]}" nvidia-smi --query-gpu=name,driver_version,memory.total,utilization.gpu --format=csv,noheader
   r "$c" cudacheck "${G[@]}" /opt/cudacheck "$MB"
 done
 
 # Without --gpus the guest must see no NVIDIA devices.
-r nogpu devs "$GVX" run --backend=systrap "$GPU_IMAGE" sh -c 'ls /dev/nvidia* 2>&1 | head -1'
+r nogpu devs "$GVX" run "${LK[@]}" --backend=systrap "$GPU_IMAGE" sh -c 'ls /dev/nvidia* 2>&1 | head -1'

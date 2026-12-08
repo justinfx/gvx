@@ -44,6 +44,27 @@ else
   echo "upstream: tag $UPSTREAM_TAG missing, bin/rungvx-upstream not built"
 fi
 
+# GPU_EXT_REF (default origin/gpu-ext, else the local gpu-ext branch) is built
+# with the nvproxy extension into bin/rungvx-ext for phase8 and phase9. Skipped
+# when the ref is missing; fetch it with: git fetch origin gpu-ext.
+GPU_EXT_REF=${GPU_EXT_REF:-}
+if [ -z "$GPU_EXT_REF" ]; then
+  for r in refs/remotes/origin/gpu-ext refs/heads/gpu-ext; do
+    git -C "$ROOT" rev-parse -q --verify "$r" >/dev/null && { GPU_EXT_REF=$r; break; }
+  done
+fi
+if [ -n "$GPU_EXT_REF" ] && git -C "$ROOT" rev-parse -q --verify "$GPU_EXT_REF" >/dev/null; then
+  src="$EVAL_DIR/bin/src-gpu-ext"
+  rm -rf -- "$src"; mkdir -p "$src"
+  git -C "$ROOT" archive "$GPU_EXT_REF" | tar -x -C "$src"
+  ( cd "$src/ext" && time go build -tags ext_nvproxy,nvproxy -o "$EVAL_DIR/bin/rungvx-ext" ./cmd/rungvx )
+  rm -rf -- "$src"
+  echo "gpu-ext: $GPU_EXT_REF ($(git -C "$ROOT" rev-parse --short "$GPU_EXT_REF")) -> bin/rungvx-ext"
+  echo "$(git -C "$ROOT" rev-parse --short "$GPU_EXT_REF")" >"$EVAL_DIR/bin/GPU_EXT_COMMIT"
+else
+  echo "gpu-ext: no gpu-ext ref, bin/rungvx-ext not built"
+fi
+
 desc=$(git -C "$ROOT" describe --always --dirty)
 echo "built=$(date -Is) commit=$desc $("$EVAL_DIR/bin/rungvx" version | head -1)" >"$EVAL_DIR/bin/BUILD"
 cat "$EVAL_DIR/bin/BUILD"
