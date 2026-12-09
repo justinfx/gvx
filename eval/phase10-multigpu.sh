@@ -12,6 +12,9 @@
 # imports torch with CUDA), MOUNT_ROOTS mounted read only with symlinks=host,
 # --user=host. Or TORCH_IMAGE for an image's python.
 #
+# NCCL_TRACE=1 adds a traced NCCL run (see below). LOCAL_TMP, LOCAL_TORCH:
+# the local-disk torch control.
+#
 # Optional env: CASES (default "systrap", plus "kvm" when /dev/kvm is usable),
 # ABI_VERSION (default 570.195.03), HOST_PYTHON (default python3),
 # TORCH_IMAGE, TIMEOUT (seconds per run, default 900), GPU_BIN, LOCKDOWN
@@ -53,6 +56,19 @@ MAIN_PID=$BASHPID
 trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD"' EXIT
 
 now_ms() { date +%s%3N; }
+
+# timeout(1) puts each run in its own process group, so Ctrl-C does not reach
+# the sandboxes. On INT or TERM send TERM to every descendant (timeout passes
+# it on to its child) and wait for them before the EXIT trap removes WD.
+descendants() { local c; for c in $(pgrep -P "$1"); do descendants "$c"; echo "$c"; done; }
+stop_all() {
+  trap - INT TERM
+  local p; p=$(descendants "$MAIN_PID")
+  [ -n "$p" ] && kill -TERM $p 2>/dev/null
+  wait
+  exit 130
+}
+trap stop_all INT TERM
 show() { grep -E '^(OK|FAIL)|Error|error|Fatal|signal|Bus|^  File |^(Current thread|Thread 0x)' | grep -v '^gvx: warning:' | head -40 | cut -c1-240 | sed 's/^/    /'; }
 r() {
   local c=$1 n=$2 s e o rc; shift 2
@@ -176,6 +192,18 @@ for c in $CASES; do
     # Parent process never initializes CUDA before it spawns the workers.
     gvx_cmd "$c" -e NCCL_DEBUG=WARN -e "NCCL_WORLD=$NGPU"
     r "$c" nccl_nocudaparent "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
+    # NCCL_TRACE=1: one more NCCL run with the Sentry debug log and strace on,
+    # gzipped to a file under SAFE_TMP that is kept after exit. Prints the log
+    # lines that mention SIGBUS or a bus error, with a little context.
+    if [ "${NCCL_TRACE:-0}" = 1 ]; then
+      TR="$SAFE_REAL/p10-trace-$(hostname -s)-$$-$c.log.gz"
+      gvx_cmd "$c" -e NCCL_DEBUG=WARN
+      s=$(now_ms)
+      ( GVX_DEBUG_LOG=2 GVX_STRACE=1 timeout "$TIMEOUT" "${G[@]}" "$PYG" /opt/multigpucheck.py nccl </dev/null 2>&1 | gzip -1 >"$TR" )
+      printf 'R\t%s\t%s\t%s\t%s\n' "$c" nccl_trace "-" "$(( $(now_ms) - s ))"
+      echo "    trace: $TR ($(du -h "$TR" | cut -f1))"
+      zcat "$TR" | grep -n -i -B3 -A2 'SIGBUS\|BusError\|signal 7\|Bus error' | head -60 | cut -c1-300 | sed 's/^/    /'
+    fi
     if [ -n "$LOCAL_PP" ]; then
       gvx_cmd "$c" -e NCCL_DEBUG=WARN -e "PYTHONPATH=$LOCAL_PP" --mount "type=bind,src=$LD,dst=$LD,readonly,symlinks=host"
       r "$c" nccl_localtorch "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
