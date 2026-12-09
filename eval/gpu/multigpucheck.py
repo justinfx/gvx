@@ -110,6 +110,7 @@ def nccl():
     import torch.multiprocessing as mp
 
     world = torch.cuda.device_count()
+    ok("torch_from", path=os.path.dirname(os.path.dirname(torch.__file__)))
     if world < 2:
         ok("nccl_skip", gpus=world)
         return

@@ -106,6 +106,30 @@ else
   echo "python=$PYG mounts: ${TOPS[*]}"
 fi
 
+# Local-disk control for the NCCL exit crash: a copy of the torch package
+# directory on a local filesystem, put first on PYTHONPATH in the guest, so
+# torch's .so files are mapped from local disk instead of NFS. Copied into
+# LOCAL_TMP (default SAFE_TMP), which must not be NFS. LOCAL_TORCH=0 skips it.
+LOCAL_PP=
+if [ -z "$TORCH_IMAGE" ] && [ "${LOCAL_TORCH:-1}" = 1 ] && [ "$NGPU" -ge 2 ]; then
+  LT=$(realpath -e "${LOCAL_TMP:-$SAFE_TMP}") || { echo "FATAL: LOCAL_TMP missing"; exit 1; }
+  case "$LT/" in "$NO_WRITE_PREFIX"/*) echo "FATAL: LOCAL_TMP resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
+  fst=$(stat -f -c %T "$LT")
+  case "$fst" in
+    nfs*|autofs|fuse*|cifs|smb*) echo "note: LOCAL_TMP is $fst, not local disk; set LOCAL_TMP to skip nfs (nccl_localtorch skipped)" ;;
+    *)
+      LD="$LT/p10local-$(hostname -s)-$$"
+      case "$(realpath -m "$LD")" in "$LT"/*) ;; *) echo "FATAL: unsafe LD"; exit 1 ;; esac
+      mkdir "$LD" || exit 1
+      trap '[ "$BASHPID" = "$MAIN_PID" ] && rm -rf -- "$WD" "$LD"' EXIT
+      s=$(now_ms)
+      cp -a "$TORCHDIR" "$LD/site" || { echo "FATAL: copy of $TORCHDIR failed"; exit 1; }
+      echo "local torch: $TORCHDIR -> $LD/site fs=$fst size=$(du -sh "$LD/site" | cut -f1) copy_ms=$(( $(now_ms) - s ))"
+      LOCAL_PP="$LD/site${PYTHONPATH:+:$PYTHONPATH}"
+      ;;
+  esac
+fi
+
 # Host baseline.
 if [ "$HOST_OK" = 1 ]; then
   r host devices "$HOST_PYTHON" "$WD/multigpucheck.py" devices
@@ -149,6 +173,10 @@ for c in $CASES; do
     # host memory instead), to tell whether the exit-time SIGBUS comes from it.
     gvx_cmd "$c" -e NCCL_DEBUG=WARN -e NCCL_SHM_DISABLE=1
     r "$c" nccl_noshm "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
+    if [ -n "$LOCAL_PP" ]; then
+      gvx_cmd "$c" -e NCCL_DEBUG=WARN -e "PYTHONPATH=$LOCAL_PP" --mount "type=bind,src=$LD,dst=$LD,readonly,symlinks=host"
+      r "$c" nccl_localtorch "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
+    fi
   fi
 
   # Concurrency: a single run for reference, then two at once.
