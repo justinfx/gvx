@@ -109,7 +109,9 @@ def nccl():
     import torch
     import torch.multiprocessing as mp
 
-    world = torch.cuda.device_count()
+    # NCCL_WORLD set: the parent never touches CUDA before it starts the
+    # workers (no cuInit, no device mappings to carry across fork).
+    world = int(os.environ["NCCL_WORLD"]) if os.environ.get("NCCL_WORLD") else torch.cuda.device_count()
     ok("torch_from", path=os.path.dirname(os.path.dirname(torch.__file__)))
     if world < 2:
         ok("nccl_skip", gpus=world)

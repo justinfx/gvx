@@ -173,6 +173,9 @@ for c in $CASES; do
     # host memory instead), to tell whether the exit-time SIGBUS comes from it.
     gvx_cmd "$c" -e NCCL_DEBUG=WARN -e NCCL_SHM_DISABLE=1
     r "$c" nccl_noshm "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
+    # Parent process never initializes CUDA before it spawns the workers.
+    gvx_cmd "$c" -e NCCL_DEBUG=WARN -e "NCCL_WORLD=$NGPU"
+    r "$c" nccl_nocudaparent "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
     if [ -n "$LOCAL_PP" ]; then
       gvx_cmd "$c" -e NCCL_DEBUG=WARN -e "PYTHONPATH=$LOCAL_PP" --mount "type=bind,src=$LD,dst=$LD,readonly,symlinks=host"
       r "$c" nccl_localtorch "${G[@]}" "$PYG" /opt/multigpucheck.py nccl
