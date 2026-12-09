@@ -16,7 +16,7 @@
 # Python setup is phase 9's: the caller's current environment, MOUNT_ROOTS
 # mounted read only with symlinks=host, --user=host.
 #
-# Optional env: GVX (default RUNGVX from lib.sh), BACKEND (default systrap),
+# Optional env: GVX (default bin/rungvx, not the KVM wrapper), BACKEND (default systrap),
 # REPS (default 5), NPROC (default 3), HOST_PYTHON (default python3),
 # TIMEOUT (seconds per run, default 300), GVX_DEBUG_LOG/GVX_STRACE are passed
 # through when set.
@@ -32,7 +32,7 @@ set -u
 
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 need IMAGE SAFE_TMP NO_WRITE_PREFIX
-GVX=${GVX:-$RUNGVX}
+GVX=${GVX:-$EVAL_DIR/bin/rungvx}
 BACKEND=${BACKEND:-systrap}
 REPS=${REPS:-5}
 NPROC=${NPROC:-3}

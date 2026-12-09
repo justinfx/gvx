@@ -22,10 +22,13 @@ mkdir -p "$EVAL_DIR/bin"
 # bin/rungvx-gpu adds the nvproxy build tag for --gpus (phase8).
 ( cd "$ROOT" && go build -tags nvproxy -o "$EVAL_DIR/bin/rungvx-gpu" ./cmd/rungvx )
 
-cat >"$EVAL_DIR/bin/rungvx-kvm" <<WRAP
+# The wrapper finds rungvx next to itself, so the tree still works when
+# another host mounts it at a different path.
+cat >"$EVAL_DIR/bin/rungvx-kvm" <<'WRAP'
 #!/bin/sh
-if [ "\$1" = run ]; then shift; exec "$EVAL_DIR/bin/rungvx" run --backend=kvm "\$@"; fi
-exec "$EVAL_DIR/bin/rungvx" "\$@"
+d=$(dirname "$(readlink -f "$0")")
+if [ "$1" = run ]; then shift; exec "$d/rungvx" run --backend=kvm "$@"; fi
+exec "$d/rungvx" "$@"
 WRAP
 chmod +x "$EVAL_DIR/bin/rungvx-kvm"
 
