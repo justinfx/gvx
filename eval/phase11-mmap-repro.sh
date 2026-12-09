@@ -12,6 +12,9 @@
 #   spawn_real  as spawn, with PYTHONPATH entries resolved to their real paths
 #               (torch reached without going through host symlinks)
 #   spawn_stdlib  as spawn, but no torch: workers import ctypes, ssl, sqlite3
+#   image_stdlib  spawn_stdlib with the image's python3 and no host mounts
+#   upstream_stdlib, upstream_image_stdlib  the same two with bin/rungvx-upstream
+#               (unmodified upstream tag), plain read-only mounts
 #
 # Python setup is phase 9's: the caller's current environment, MOUNT_ROOTS
 # mounted read only with symlinks=host, --user=host.
@@ -125,8 +128,8 @@ run_variant() { # name extra-env-args... -- py-args...
   while [ "$1" != -- ]; do extra+=("$1"); shift; done; shift
   for i in $(seq 1 "$REPS"); do
     s=$(now_ms)
-    out=$(timeout "$TIMEOUT" "$GVX" run --backend="$BACKEND" "${ENVM[@]}" "${extra[@]}" "${CHECK[@]}" "$IMAGE" \
-      "$PYG" /opt/spawncheck.py "$@" </dev/null 2>&1)
+    out=$(timeout "$TIMEOUT" "$RUN_GVX" run --backend="$BACKEND" "${RUN_ENVM[@]}" "${extra[@]}" "${CHECK[@]}" "$IMAGE" \
+      "$RUN_PY" /opt/spawncheck.py "$@" </dev/null 2>&1)
     rc=$?; ms=$(( $(now_ms) - s ))
     [ "$rc" = 0 ] || crashed=$((crashed + 1))
     printf 'R\t%s\t%s\t%s\t%s\tbus=%s\n' "$name" "$i" "$rc" "$ms" "$(printf '%s\n' "$out" | grep -ci 'bus error\|BusError')"
@@ -139,7 +142,27 @@ run_variant() { # name extra-env-args... -- py-args...
   printf 'S\t%s\truns=%s\tcrashed=%s\n' "$name" "$REPS" "$crashed"
 }
 
+RUN_GVX=$GVX RUN_PY=$PYG RUN_ENVM=("${ENVM[@]}")
 run_variant single -- single torch 0
 run_variant spawn -- spawn torch "$NPROC"
 run_variant spawn_real -e "PYTHONPATH=$REALPP" -- spawn torch "$NPROC"
 run_variant spawn_stdlib -- spawn stdlib "$NPROC"
+
+# Control 1: the image's own python3, no host mounts. Its libraries come from
+# the image root, not from hostfs.
+RUN_PY=python3 RUN_ENVM=(-e HOME=/tmp)
+run_variant image_stdlib -- spawn stdlib "$NPROC"
+
+# Control 2: the unmodified upstream binary with plain read-only mounts (no
+# symlinks=host, no --user=host). Python is started by its real path.
+UP=$EVAL_DIR/bin/rungvx-upstream
+if [ -x "$UP" ]; then
+  echo "upstream: $("$UP" version </dev/null | head -1)"
+  RUN_GVX=$UP RUN_PY=$(realpath -e "$PYG") RUN_ENVM=(-e HOME=/tmp)
+  for t in "${TOPS[@]}"; do RUN_ENVM+=(--mount "type=bind,src=$t,dst=$t,readonly"); done
+  run_variant upstream_stdlib -- spawn stdlib "$NPROC"
+  RUN_PY=python3 RUN_ENVM=(-e HOME=/tmp)
+  run_variant upstream_image_stdlib -- spawn stdlib "$NPROC"
+else
+  echo "note: $UP missing, upstream controls skipped (run eval/build.sh with the upstream tag fetched)"
+fi
