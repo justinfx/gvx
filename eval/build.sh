@@ -32,6 +32,8 @@ exec "$d/rungvx" "$@"
 WRAP
 chmod +x "$EVAL_DIR/bin/rungvx-kvm"
 
+# Both extracted trees sit inside this checkout, so Go would stamp them with
+# the eval commit; -buildvcs=false keeps that misleading version out.
 # UPSTREAM_TAG (default v0.36.10002026113000) is also built, unmodified, into
 # bin/rungvx-upstream for side-by-side runs. Skipped when the tag is missing;
 # fetch it with: git fetch origin tag <tag>.
@@ -40,7 +42,7 @@ if git -C "$ROOT" rev-parse -q --verify "refs/tags/$UPSTREAM_TAG" >/dev/null; th
   src="$EVAL_DIR/bin/src-upstream"
   rm -rf -- "$src"; mkdir -p "$src"
   git -C "$ROOT" archive "$UPSTREAM_TAG" | tar -x -C "$src"
-  ( cd "$src" && time go build -o "$EVAL_DIR/bin/rungvx-upstream" ./cmd/rungvx )
+  ( cd "$src" && time go build -buildvcs=false -o "$EVAL_DIR/bin/rungvx-upstream" ./cmd/rungvx )
   rm -rf -- "$src"
   echo "upstream: $UPSTREAM_TAG -> bin/rungvx-upstream ($("$EVAL_DIR/bin/rungvx-upstream" version | head -1))"
 else
@@ -60,7 +62,7 @@ if [ -n "$GPU_EXT_REF" ] && git -C "$ROOT" rev-parse -q --verify "$GPU_EXT_REF" 
   src="$EVAL_DIR/bin/src-gpu-ext"
   rm -rf -- "$src"; mkdir -p "$src"
   git -C "$ROOT" archive "$GPU_EXT_REF" | tar -x -C "$src"
-  ( cd "$src/ext" && time go build -tags ext_nvproxy,nvproxy -o "$EVAL_DIR/bin/rungvx-ext" ./cmd/rungvx )
+  ( cd "$src/ext" && time go build -buildvcs=false -tags ext_nvproxy,nvproxy -o "$EVAL_DIR/bin/rungvx-ext" ./cmd/rungvx )
   rm -rf -- "$src"
   echo "gpu-ext: $GPU_EXT_REF ($(git -C "$ROOT" rev-parse --short "$GPU_EXT_REF")) -> bin/rungvx-ext"
   echo "$(git -C "$ROOT" rev-parse --short "$GPU_EXT_REF")" >"$EVAL_DIR/bin/GPU_EXT_COMMIT"
