@@ -202,7 +202,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 				if l == "" {
 					return note("no absolute symlink directly in %s.", c.LinkfarmDir)
 				}
-				script := fmt.Sprintf("ls -ln --time-style=+%%s %s 2>&1 | head -6; echo; echo %s '->' $(readlink %s); ls %s/ 2>&1 | head -5",
+				script := fmt.Sprintf("ls -ln --time-style=+%%s %s 2>&1 | grep -v '^total ' | head -6; echo; echo %s '->' $(readlink %s); ls %s/ 2>&1 | head -5",
 					shellQuote(c.LinkfarmDir), shellQuote(l), shellQuote(l), shellQuote(l))
 				hostOut, _ := e.Run(ctx, emit, false, "sh", "-c", script)
 				out, err := e.Run(ctx, emit, true, gvx(append(host, c.Image, "sh", "-c", script)...)...)
