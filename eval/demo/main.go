@@ -83,7 +83,7 @@ func main() {
 		runPlain(env, steps)
 		return
 	}
-	p := tea.NewProgram(newModel(env, steps), tea.WithAltScreen())
+	p := tea.NewProgram(newModel(env, steps), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gvx-demo:", err)
 	}

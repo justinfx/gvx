@@ -9,21 +9,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// drain feeds messages from running steps back into the model until every
-// step of the chosen group has a result.
+// drain feeds messages from running steps back into the model until nothing
+// runs and nothing is queued.
 func drain(t *testing.T, m *model) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
-	for {
-		done := true
-		for _, s := range m.steps {
-			if m.state[s].running {
-				done = false
-			}
-		}
-		if done {
-			return
-		}
+	for m.cur >= 0 || len(m.queue) > 0 {
 		select {
 		case msg := <-m.ch:
 			m.Update(msg)
@@ -33,62 +24,91 @@ func drain(t *testing.T, m *model) {
 	}
 }
 
-func key(m *model, k string) {
+func press(m *model, k string) {
 	switch k {
 	case "enter":
 		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	case "right":
-		m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	case "down":
+		m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	case "esc":
+		m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	default:
 		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 	}
 }
 
-func TestModelWalksStepsAndSummary(t *testing.T) {
-	mk := func(title string, okv bool) *Step {
-		return &Step{Group: "run", Title: title, What: "shows " + title, Run: func(ctx context.Context, emit Emit) Result {
-			emit(KindCmd, "$ echo "+title)
-			emit(KindOut, "out of "+title)
-			return Result{okv, title + " done"}
-		}}
-	}
-	gpu := &Step{Group: "gpu", Title: "gpu", What: "g", Run: func(context.Context, Emit) Result { return Result{true, "gpu done"} }}
-	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{mk("one", true), mk("two", false), gpu})
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	if len(m.menu) != 3 {
-		t.Fatalf("menu has %d items, want all + 2 groups", len(m.menu))
-	}
+func fakeStep(group, title string, okv bool) *Step {
+	return &Step{Group: group, Title: title, What: "shows " + title, Run: func(ctx context.Context, emit Emit) Result {
+		emit(KindCmd, "$ echo "+title)
+		emit(KindOut, "out of "+title)
+		return Result{okv, title + " done"}
+	}}
+}
 
-	key(m, "j") // the "run" group
-	key(m, "enter")
-	if m.scr != scrStep || len(m.steps) != 2 {
-		t.Fatalf("screen %v with %d steps", m.scr, len(m.steps))
-	}
-	drain(t, m)
+func TestModelLayoutAndNavigation(t *testing.T) {
+	steps := []*Step{fakeStep("run", "one", true), fakeStep("run", "two", false), fakeStep("gpu", "three", true)}
+	m := newModel(newEnv(&Config{EvalDir: "/e"}), steps)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
 	v := m.View()
-	for _, want := range []string{"1/2  one", "What this shows:", "$ echo one", "out of one", "Result: one done"} {
+	for _, want := range []string{"START AND STARTUP", "GPU", "1 one", "3 three", "· 3 to run", "1. one", "What this shows:", "Not run yet"} {
 		if !strings.Contains(v, want) {
-			t.Errorf("step view lacks %q:\n%s", want, v)
+			t.Errorf("first view lacks %q:\n%s", want, v)
 		}
 	}
 
-	key(m, "right")
+	// Moving the selection does not run anything.
+	press(m, "down")
+	if m.cur >= 0 || m.state[1].result != nil {
+		t.Fatal("selection started a run")
+	}
+	if !strings.Contains(m.View(), "2. two") {
+		t.Error("detail panel did not follow the selection")
+	}
+
+	press(m, "enter")
 	drain(t, m)
-	if v := m.View(); !strings.Contains(v, "Note: two done") {
-		t.Errorf("second step view:\n%s", v)
-	}
-
-	key(m, "right")
-	if m.scr != scrSummary {
-		t.Fatalf("after the last step: screen %v", m.scr)
-	}
 	v = m.View()
-	if !strings.Contains(v, "Result: one done") || !strings.Contains(v, "Note: two done") || strings.Contains(v, "gpu done") {
-		t.Errorf("summary:\n%s", v)
+	for _, want := range []string{"$ echo two", "out of two", "Note: two done", "! 1"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("after running two, view lacks %q:\n%s", want, v)
+		}
 	}
 
-	key(m, "m")
-	if m.scr != scrMenu {
-		t.Fatal("m did not return to the menu")
+	// "a" runs what is left, in order, and the selection follows.
+	press(m, "a")
+	drain(t, m)
+	if m.state[0].result == nil || m.state[2].result == nil {
+		t.Fatal("run all left steps unrun")
+	}
+	if m.sel != 2 {
+		t.Errorf("selection at %d after run all, want the last step", m.sel)
+	}
+	if v := m.View(); !strings.Contains(v, "✓ 2") || !strings.Contains(v, "· 0 to run") {
+		t.Errorf("sidebar totals:\n%s", v)
+	}
+}
+
+func TestModelStop(t *testing.T) {
+	block := &Step{Group: "run", Title: "slow", What: "w", Run: func(ctx context.Context, emit Emit) Result {
+		<-ctx.Done()
+		return Result{true, "never shown"}
+	}}
+	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{block})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "enter")
+	press(m, "esc")
+	if m.cur >= 0 || m.state[0].result == nil || m.state[0].result.OK {
+		t.Fatalf("esc did not stop the step: %+v", m.state[0])
+	}
+	// The late doneMsg of the stopped run must not overwrite the stop note.
+	select {
+	case msg := <-m.ch:
+		m.Update(msg)
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopped step never returned")
+	}
+	if m.state[0].result.Text != "stopped before it finished." {
+		t.Errorf("result replaced by the stopped run: %q", m.state[0].result.Text)
 	}
 }
