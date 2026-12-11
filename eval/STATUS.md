@@ -237,3 +237,11 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - phase11 at a1fb2917 (measured, 5 runs each): every case on our build 0/5, `spawn_stdlib` included (was 5/5); the unpatched v0.36 control `upstream_stdlib` still 5/5.
 - phase10 with gpu-ext fd201910 (measured): `nccl`, `nccl_noshm` and `nccl_nocudaparent` exit 0, all workers 0, no bus error. busbw 6.6 to 6.8 GB/s at 16 and 128 MB vs 7.0 to 7.15 on the host; init 1.7 s vs 0.3 s. P2P, single-GPU and concurrent rows unchanged.
 - Next: drop the `a1fb2917` cherry-pick when `eval` moves to the next upstream tag; watch gvisor/gvisor#18329 and the #380 v4 reply; mark #452 ready once the maintainer answers.
+
+## Colleague demo (2026-12-12)
+
+- `eval/demo` (Go TUI, built by `eval/build.sh` into `eval/bin/gvx-demo`): 18 demos in start and startup, limits, isolation, docker-style flags and `-p`, the project tree, performance and GPU. `--plain` for no terminal; `COMPARE_DOCKER=0` shows the no-Docker wording. Short-lived, not maintained. The project tree's display name comes from `PROJECT_TREE_NAME` in `site.env`.
+- Test host at d355b78a and 111aaa6f (measured, all 18 OK): startup 30 ms vs 461 ms rootless Docker; idle sandbox 40 MiB PSS vs 143 MiB for the Docker daemons, always resident; CPU-bound Python 1816 vs 1849 ms; 300 program starts 463 vs 518 ms (about 183 µs each); `import torch` from NFS 2.19 vs 6.37 s (2.9x, 4.2 s per job start); GPU matmul median 82.2 vs 82.8 TFLOPS, inside the host's own 8.9% spread; project tree listing identical to the host's (numeric owners, epoch times).
+- Correction (measured): rootless Docker writes to a group directory through the user's supplementary groups (file landed as user:group). Earlier wording that Docker has none of your groups was wrong. What does differ: root inside the container and unmapped owners shown as 65534.
+- Finding (measured): `ls -l` `total` for a project tree directory is 51 in gvx vs 40 on the host, so some entries report different `st_blocks`. Entries, owners, modes and link targets match. Which entries (symlinks or directories) is not checked (inference). Low impact; look at it with `stat -c '%b %n'` on both sides.
+- Next: run `stat -c '%b %F %n'` over the same directory on the host and in gvx to pin the `st_blocks` difference; after #452 merges, post the demo link for colleagues.
