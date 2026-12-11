@@ -42,10 +42,30 @@ B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'
 die() { echo "gvx-demo: $*" >&2; exit 1; }
 title() { printf '\n%s== %s ==%s\n' "$B" "$*" "$N"; }
 say() { printf '%s\n' "$*"; }
-# show prints a command as it would be typed, then runs it.
+# show prints a short, readable form of a command, then runs it. Environment
+# values are elided, mounts show their source, and the driver files count.
 show() {
-  printf '%s$' "$D"; printf ' %q' "$@"; printf '%s\n' "$N"
-  "$@" </dev/null
+  local a prev= out= libs=0 sq="'\\''"
+  for a in "$@"; do
+    case "$prev" in
+      -e) out+=" ${a%%=*}=..."; prev=; continue ;;
+      --mount) a=${a#type=bind,src=}; out+=" ${a%%,dst=*}"; prev=; continue ;;
+      -v) case "$a" in /usr/*) libs=$((libs + 1)); prev=; continue ;; esac; out+=" -v $a"; prev=; continue ;;
+    esac
+    case "$a" in
+      -e) out+=" -e"; prev=-e; continue ;;
+      --mount) out+=" --mount"; prev=--mount; continue ;;
+      -v) prev=-v; continue ;;
+    esac
+    case "$a" in
+      *[[:space:]\'\"\$\;\|\&\>\<]*) out+=" '${a//\'/$sq}'" ;;
+      *) out+=" $a" ;;
+    esac
+  done
+  [ "$libs" -gt 0 ] && out+=" (+ $libs host driver files)"
+  out=${out//$EVAL_DIR\/bin\//}
+  printf '%s$%s%s\n' "$D" "$out" "$N"
+  "$@" </dev/null 2>&1 | grep -v '^rungvx: platform='
 }
 now_ms() { date +%s%3N; }
 have_docker() { [ "$COMPARE_DOCKER" = 1 ] && command -v docker >/dev/null && docker info >/dev/null 2>&1; }
@@ -127,7 +147,7 @@ host_env() {
     tops+=("$d")
   done
   ENVM=(--user=host)
-  for t in "${tops[@]}"; do ENVM+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
+  for t in "${tops[@]}"; do ENVM+=(--mount "type=bind,src=$t,dst=$t,readonly,perms=host,symlinks=host"); done
   for v in PATH LD_LIBRARY_PATH PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX; do
     [ -n "${!v:-}" ] && ENVM+=(-e "$v=${!v}")
   done
@@ -191,7 +211,8 @@ demo_project() {
   [ -n "$link" ] || die "no absolute symlink directly in $LINKFARM_DIR"
 
   title "Your own user and groups inside the sandbox"
-  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c 'id -un; echo "groups: $(id -G | wc -w)"'
+  say "On the host: uid $(id -u) ($(id -un)), $(id -G | wc -w) groups"
+  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c 'echo "In gvx:      uid $(id -u), $(id -G | wc -w) groups"'
 
   title "A link farm, as it is on the host"
   say "Absolute symlinks are shown as they are and resolve (automounts included):"
