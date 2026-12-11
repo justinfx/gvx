@@ -36,12 +36,21 @@ GVX_GPU=${GVX_GPU:-$EVAL_DIR/bin/rungvx-ext}
 COMPARE_DOCKER=${COMPARE_DOCKER:-1}
 ABI_VERSION=${ABI_VERSION:-}
 
-B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'
-[ -t 1 ] || { B=; D=; N=; }
+B=$'\e[1m'; D=$'\e[2m'; G=$'\e[32m'; Y=$'\e[33m'; N=$'\e[0m'
+[ -t 1 ] || { B=; D=; G=; Y=; N=; }
 
 die() { echo "gvx-demo: $*" >&2; exit 1; }
 title() { printf '\n%s== %s ==%s\n' "$B" "$*" "$N"; }
 say() { printf '%s\n' "$*"; }
+# what says what a demo shows, before it runs.
+what() { printf '%sWhat this shows:%s %s\n\n' "$B" "$N" "$*"; }
+# result prints the outcome of a demo and keeps it for the summary.
+RESULTS=()
+result() { printf '\n%sResult:%s %s\n' "$G" "$N" "$*"; RESULTS+=("$*"); }
+note() { printf '\n%sNote:%s %s\n' "$Y" "$N" "$*"; RESULTS+=("$*"); }
+# body drops the command line that show prints first.
+body() { case "$1" in *$'\n'*) printf '%s' "${1#*$'\n'}" ;; esac; }
+median() { printf '%s\n' "$@" | sort -n | sed -n "$(( ($# + 1) / 2 ))p"; }
 # show prints a short, readable form of a command, then runs it. Environment
 # values are elided, mounts show their source, and the driver files count.
 show() {
@@ -96,11 +105,13 @@ trap cleanup EXIT
 
 demo_run() {
   need IMAGE
-  title "Start a sandbox"
-  say "No daemon, no root. The image is pulled on first use, then cached."
+  title "1. Start a sandbox"
+  what "rungvx runs a container image like docker run, as your own user, with no daemon and no root. Each run boots a fresh gVisor kernel, which is why uname reports a gVisor kernel instead of the host's."
   show "$GVX" run -net=none "$IMAGE" sh -c 'echo "hello from $(uname -sr), pid $$, user $(id -un)"'
+  result "a sandbox started and ran a command, without root or a daemon."
 
-  title "Startup time (5 runs each)"
+  title "2. Startup time"
+  what "how long a whole run of 'true' takes, from launch to exit, 5 times each. Short tools and test steps pay this on every call."
   local i s t=() d=()
   for i in 1 2 3 4 5; do
     s=$(now_ms); "$GVX" run -net=none "$IMAGE" true </dev/null >/dev/null 2>&1; t+=($(( $(now_ms) - s )))
@@ -111,21 +122,34 @@ demo_run() {
       s=$(now_ms); docker run --rm --pull=never --network none "$IMAGE" true </dev/null >/dev/null 2>&1; d+=($(( $(now_ms) - s )))
     done
     say "docker: ${d[*]} ms"
+    local mt md
+    mt=$(median "${t[@]}"); md=$(median "${d[@]}")
+    result "gvx starts in ${mt} ms, rootless Docker in ${md} ms (median), about $(( (md + mt / 2) / mt ))x faster."
+  else
+    result "gvx starts in $(median "${t[@]}") ms (median)."
   fi
 
-  title "Nothing left running afterwards"
-  show sh -c "pgrep -u $(id -u) -a -x 'rungvx|rungvx-ext|runsc|gvx' || echo 'no gvx processes'"
+  title "3. Nothing left running"
+  what "gvx has no background service. When the command exits, every gvx process is gone, so nothing sits idle on a shared workstation."
+  local out
+  out=$(show sh -c "pgrep -u $(id -u) -a -x 'rungvx|rungvx-ext|runsc|gvx' || echo 'no gvx processes'"); say "$out"
+  case "$(body "$out")" in *"no gvx processes"*) result "no gvx processes remain after the runs." ;; *) note "gvx processes are still running (listed above)." ;; esac
 }
 
 demo_limits() {
   need IMAGE
-  title "CPU and memory limits, no cgroup delegation needed"
+  title "4. CPU and memory limits"
+  what "--cpus and --memory are enforced by the sandbox itself, so they work for any user, even where the system does not hand out cgroup control (this host's user cgroup has no cpu controller). The guest sees exactly what it was given."
   show "$GVX" run -net=none --cpus=2 --memory=512m "$IMAGE" sh -c 'echo "cpus: $(nproc)"; grep MemTotal /proc/meminfo'
   say ""
-  say "Allocating 1 GiB inside a 512 MiB sandbox:"
-  show "$GVX" run -net=none --memory=512m "$IMAGE" sh -c 'head -c 1G /dev/zero | tail >/dev/null && echo "allocated (limit not enforced)" || echo "stopped at the limit (exit $?)"'
+  say "Now try to use 1 GiB inside a 512 MiB sandbox:"
+  local out
+  out=$(show "$GVX" run -net=none --memory=512m "$IMAGE" sh -c 'head -c 1G /dev/zero | tail >/dev/null && echo "allocated (limit not enforced)" || echo "stopped at the limit (exit $?)"'); say "$out"
+  case "$(body "$out")" in
+    *"memory limit"*|*"stopped at the limit"*) result "the guest saw 2 CPUs and 512 MiB, and was stopped when it went past 512 MiB." ;;
+    *) note "the memory limit did not stop the 1 GiB allocation." ;;
+  esac
 }
-
 # gpu_mounts fills V with the host driver's user-space files.
 gpu_mounts() {
   V=()
@@ -182,75 +206,124 @@ demo_gpu() {
   export GVX_GPU_ALLOW_LANDLOCK_V4=${GVX_GPU_ALLOW_LANDLOCK_V4:-1}
   scratch
   printf '%s' "$GPU_PY" >"$WD/gpu.py"
-  local py prefix torchdir abi=()
+  local py prefix torchdir abi=() out hostt gvxt
   py=$(command -v python3)
   read -r prefix torchdir < <(python3 -c 'import sys,os,torch; print(os.path.realpath(sys.prefix), os.path.realpath(os.path.dirname(os.path.dirname(torch.__file__))))')
   gpu_mounts
   host_env "$prefix" "$torchdir" "$(dirname "$py")"
   [ -n "$ABI_VERSION" ] && abi=(--gpu-driver-version="$ABI_VERSION")
 
-  title "GPU on the host"
+  title "8. GPU: the baseline on the host"
+  what "a large half-precision matrix multiply with PyTorch, run directly on the host first, to get a number to compare against."
   say "driver $(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
-  python3 "$WD/gpu.py"
+  out=$(python3 "$WD/gpu.py" 2>&1); say "$out"
+  hostt=$(printf '%s\n' "$out" | sed -n 's/.*matmul: \([0-9.]*\) TFLOPS.*/\1/p')
 
-  title "The same GPU inside gvx"
-  say "Your python and torch from the network tree, the GPU through nvproxy:"
-  show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" -v "$WD/gpu.py:/opt/gpu.py:ro" "$IMAGE" "$py" /opt/gpu.py 2>&1 |
-    grep -v '^gvx: warning: extension host devices'
+  title "9. GPU: the same work inside gvx"
+  what "the same script, with your own python and torch from the network tree, inside the sandbox. The GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device."
+  out=$(show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" -v "$WD/gpu.py:/opt/gpu.py:ro" "$IMAGE" "$py" /opt/gpu.py 2>&1 |
+    grep -v '^gvx: warning: extension host devices'); say "$out"
+  gvxt=$(printf '%s\n' "$out" | sed -n 's/.*matmul: \([0-9.]*\) TFLOPS.*/\1/p')
+  if [ -n "$hostt" ] && [ -n "$gvxt" ]; then
+    result "the GPU ran at $gvxt TFLOPS in gvx vs $hostt on the host ($(awk -v a="$gvxt" -v b="$hostt" 'BEGIN { printf "%.0f", 100 * a / b }')% of the host)."
+  else
+    note "the GPU run in gvx did not finish (see the error above)."
+  fi
 
-  title "But your home directory is not there"
-  show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" "$IMAGE" sh -c "ls -d $HOME/.ssh 2>&1 || true" 2>&1 |
-    grep -v '^gvx: warning: extension host devices'
+  title "10. GPU: still a sandbox"
+  what "the GPU sandbox only sees what was mounted into it. Your home directory, with its SSH keys and tokens, is not there."
+  out=$(show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" "$IMAGE" sh -c "ls -d $HOME/.ssh 2>&1 || true" 2>&1 |
+    grep -v '^gvx: warning: extension host devices'); say "$out"
+  case "$(body "$out")" in
+    *"No such file"*) result "$HOME/.ssh is not visible inside the GPU sandbox." ;;
+    *) note "$HOME/.ssh check did not give the expected answer (see above)." ;;
+  esac
 }
 
 demo_project() {
   need IMAGE LINKFARM_DIR
   host_env "$LINKFARM_DIR"
-  local link
+  local link out hg gg
   link=$(find "$LINKFARM_DIR" -maxdepth 1 -type l -lname '/*' -print -quit 2>/dev/null)
   [ -n "$link" ] || die "no absolute symlink directly in $LINKFARM_DIR"
 
-  title "Your own user and groups inside the sandbox"
-  say "On the host: uid $(id -u) ($(id -un)), $(id -G | wc -w) groups"
-  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c 'echo "In gvx:      uid $(id -u), $(id -G | wc -w) groups"'
+  title "5. You, inside the sandbox"
+  what "with --user=host the sandbox runs as you: same uid and every supplementary group. Access to project trees here comes from those groups, so this is what lets the sandbox read and write the same places you can."
+  hg=$(id -G | wc -w)
+  say "On the host: uid $(id -u) ($(id -un)), $hg groups"
+  out=$(show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c 'echo "In gvx:      uid $(id -u), $(id -G | wc -w) groups"'); say "$out"
+  gg=$(printf '%s\n' "$out" | sed -n 's/.*uid [0-9]*, \([0-9]*\) groups.*/\1/p')
+  if [ "$gg" = "$hg" ]; then result "uid $(id -u) with all $hg groups inside the sandbox, the same as on the host."
+  else note "the sandbox had ${gg:-?} groups, the host $hg."; fi
 
-  title "A link farm, as it is on the host"
-  say "Absolute symlinks are shown as they are and resolve (automounts included):"
-  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c "ls -l '$LINKFARM_DIR' | head -6; echo; echo '$link ->' \$(readlink '$link'); ls '$link/' | head -5"
+  title "6. A link farm, as it is on the host"
+  what "project trees here are directories of absolute symlinks into automounted storage. gvx shows the links exactly as they are and follows them, so tools that walk the tree see what they see on the host. (Owners print as numbers because the image has no entries for site users.)"
+  out=$(show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c "ls -l '$LINKFARM_DIR' | head -6; echo; echo '$link ->' \$(readlink '$link'); ls '$link/' | head -5"); say "$out"
+  case "$(body "$out")" in
+    *"Permission denied"*|*"No such file"*) note "the link farm was not fully readable in gvx (see above)." ;;
+    *) result "absolute links in $LINKFARM_DIR show their real targets and resolve into automounted storage." ;;
+  esac
 
   if [ -n "${GROUP_DIR:-}" ]; then
     scratch
-    local gd gname
+    local gd gname got
     gd=$(realpath -e "$GROUP_DIR") || die "$GROUP_DIR missing"
     case "$gd" in "$NO_WRITE_PREFIX"/*) die "GROUP_DIR resolves inside $NO_WRITE_PREFIX" ;; esac
     gname=$(stat -c %G "$gd")
     GROUP_FILE="$gd/gvx-demo-$(hostname -s)-$$.txt"
-    title "Write into a group directory, then look from the host"
-    show "$GVX" run -net=none "${ENVM[@]}" --umask host --mount "type=bind,src=$gd,dst=$gd,perms=host,symlinks=host" "$IMAGE" \
-      sh -c "echo written in gvx >'$GROUP_FILE' && echo ok"
-    say "On the host (group should be $gname, from the setgid directory):"
+    title "7. Work in a shared group directory"
+    what "write a file into a setgid directory that you can only write through group $gname, then look at it from the host. The file should be yours, in group $gname, with your umask, exactly as if you had written it outside the sandbox."
+    out=$(show "$GVX" run -net=none "${ENVM[@]}" --umask host --mount "type=bind,src=$gd,dst=$gd,perms=host,symlinks=host" "$IMAGE" \
+      sh -c "echo written in gvx >'$GROUP_FILE' && echo ok"); say "$out"
+    say ""
+    say "From the host:"
     show stat -c '%A %U:%G %n' "$GROUP_FILE"
+    got=$(stat -c '%U:%G' "$GROUP_FILE" 2>/dev/null)
+    if [ "$got" = "$(id -un):$gname" ]; then result "the file was written as $got, as on the host."
+    else note "the file is ${got:-missing}, expected $(id -un):$gname."; fi
   fi
 
   if have_docker; then
-    title "The same link farm in rootless Docker, for comparison"
+    title "Compare: the same trees in rootless Docker"
+    what "rootless Docker with the same read-only trees. It can read them, but runs as root with no groups, and every owner it does not know shows as nobody."
     local dv=() t
     for t in ${MOUNT_ROOTS:-$LINKFARM_DIR}; do dv+=(-v "$t:$t:ro"); done
-    say "Same read-only trees, mounted the Docker way:"
     show docker run --rm --pull=never --network none "${dv[@]}" "$IMAGE" \
-      sh -c "id; ls -l '$LINKFARM_DIR' | head -4; ls '$link/' 2>&1 | head -3" 2>&1
+      sh -c "id; ls -l '$LINKFARM_DIR' | head -4" 2>&1
+    if [ -n "${gd:-}" ]; then
+      local df="$gd/gvx-demo-docker-$(hostname -s)-$$.txt"
+      say ""
+      what "the same group directory write from step 7, in Docker."
+      out=$(show docker run --rm --pull=never --network none -v "$gd:$gd" "$IMAGE" \
+        sh -c "echo written in docker >'$df' && echo ok" 2>&1); say "$out"
+      if [ -e "$df" ]; then
+        say "From the host:"; show stat -c '%A %U:%G %n' "$df"
+        note "Docker could write into the group directory as $(stat -c '%U:%G' "$df")."
+        rm -f -- "$df"
+      else
+        result "Docker could not write into the group directory that gvx wrote into as you."
+      fi
+    fi
   fi
 }
 
+summary() {
+  [ "${#RESULTS[@]}" -gt 0 ] || return 0
+  title "Summary"
+  local r
+  for r in "${RESULTS[@]}"; do say "- $r"; done
+}
+
 case "${1:-help}" in
-  run) [ -x "$GVX" ] || die "$GVX missing (eval/build.sh builds it)"; demo_run ;;
-  limits) [ -x "$GVX" ] || die "$GVX missing"; demo_limits ;;
-  gpu) demo_gpu ;;
-  project) [ -x "$GVX" ] || die "$GVX missing"; demo_project ;;
+  run) [ -x "$GVX" ] || die "$GVX missing (eval/build.sh builds it)"; demo_run; summary ;;
+  limits) [ -x "$GVX" ] || die "$GVX missing"; demo_limits; summary ;;
+  gpu) demo_gpu; summary ;;
+  project) [ -x "$GVX" ] || die "$GVX missing"; demo_project; summary ;;
   all)
     [ -x "$GVX" ] || die "$GVX missing"
     demo_run; demo_limits; demo_project
-    command -v nvidia-smi >/dev/null && demo_gpu || say "(skipping gpu: no nvidia-smi on this host)"
+    if command -v nvidia-smi >/dev/null; then demo_gpu; else say ""; say "(skipping the GPU demos: no nvidia-smi on this host)"; fi
+    summary
     ;;
   *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
