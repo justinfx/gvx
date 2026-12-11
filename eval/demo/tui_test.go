@@ -41,7 +41,7 @@ func fakeStep(group, title string, okv bool) *Step {
 	return &Step{Group: group, Title: title, What: "shows " + title, Run: func(ctx context.Context, emit Emit) Result {
 		emit(KindCmd, "$ echo "+title)
 		emit(KindOut, "out of "+title)
-		return Result{okv, title + " done"}
+		return Result{OK: okv, Text: title + " done"}
 	}}
 }
 
@@ -92,7 +92,7 @@ func TestModelLayoutAndNavigation(t *testing.T) {
 func TestModelStop(t *testing.T) {
 	block := &Step{Group: "run", Title: "slow", What: "w", Run: func(ctx context.Context, emit Emit) Result {
 		<-ctx.Done()
-		return Result{true, "never shown"}
+		return Result{OK: true, Text: "never shown"}
 	}}
 	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{block})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -116,7 +116,7 @@ func TestModelStop(t *testing.T) {
 func TestReportAfterQuit(t *testing.T) {
 	gpu := &Step{Group: "gpu", Title: "GPU: the same work inside gvx", What: "w", Run: func(ctx context.Context, emit Emit) Result {
 		emit(KindOut, "  round 1: host 86.4, gvx 87.2 TFLOPS")
-		return Result{true, "same speed"}
+		return Result{OK: true, Text: "same speed"}
 	}}
 	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{fakeStep("run", "one", true), fakeStep("run", "two", false), gpu})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -134,5 +134,32 @@ func TestReportAfterQuit(t *testing.T) {
 	}
 	if strings.Contains(got, "two") {
 		t.Errorf("report lists a demo that did not run:\n%s", got)
+	}
+}
+
+func TestNoDockerAndLongSidebar(t *testing.T) {
+	nd := &Step{Group: "project", Title: "Compare", What: "w", Run: func(context.Context, Emit) Result { return ok("%s", noDockerText) }}
+	steps := []*Step{nd}
+	for _, g := range []string{"run", "limits", "isolation", "docker", "perf", "gpu"} {
+		for i := 0; i < 4; i++ {
+			steps = append(steps, fakeStep(g, g+" step", true))
+		}
+	}
+	m := newModel(newEnv(&Config{EvalDir: "/e"}), steps)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	press(m, "enter")
+	drain(t, m)
+	v := m.View()
+	if r := m.state[0].result; r == nil || !r.OK || r.Text != noDockerText || !strings.Contains(v, "Result: Docker is not provisioned") {
+		t.Errorf("no-Docker result:\n%s", v)
+	}
+	if h := strings.Count(v, "\n") + 1; h > 24 {
+		t.Errorf("view is %d lines in a 24-line terminal:\n%s", h, v)
+	}
+	for i := 0; i < 24; i++ {
+		press(m, "down")
+	}
+	if v := m.View(); !strings.Contains(v, "25 gpu step") {
+		t.Errorf("sidebar does not follow the selection to the last step:\n%s", v)
 	}
 }

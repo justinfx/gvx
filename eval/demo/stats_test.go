@@ -68,3 +68,29 @@ func TestCheckWritable(t *testing.T) {
 		t.Error("refused a sibling of the prefix")
 	}
 }
+
+func TestPerfVerdict(t *testing.T) {
+	s := func(ms ...int) []time.Duration {
+		var r []time.Duration
+		for _, m := range ms {
+			r = append(r, time.Duration(m)*time.Millisecond)
+		}
+		return r
+	}
+	if v := perfVerdict("loop", s(2000, 2100, 2050), s(2080, 2120, 2060)); !strings.Contains(v, "about the same") {
+		t.Errorf("close timings: %q", v)
+	}
+	v := perfVerdict("starts", s(300, 310, 305), s(900, 950, 920))
+	if !strings.Contains(v, "305 ms") || !strings.Contains(v, "920 ms") || !strings.Contains(v, "3.0x") || !strings.Contains(v, "615 ms more") {
+		t.Errorf("slow timings: %q", v)
+	}
+}
+
+func TestAtoiAfter(t *testing.T) {
+	if n := atoiAfter("x\nprocesses visible: 4\n", "processes visible: "); n != 4 {
+		t.Errorf("got %d", n)
+	}
+	if n := atoiAfter("nothing", "processes visible: "); n != -1 {
+		t.Errorf("got %d", n)
+	}
+}

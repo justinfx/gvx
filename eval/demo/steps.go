@@ -18,6 +18,10 @@ type Result struct {
 	Text string
 }
 
+// noDockerText is what a Docker comparison says on a machine without Docker.
+// That is a point for gvx, so it reads as a result, not a failure.
+const noDockerText = "Docker is not provisioned on this machine, but you can still run containers with gvx: no Docker install, no daemon, no root needed."
+
 // Step is one demo screen.
 type Step struct {
 	Group string
@@ -27,17 +31,24 @@ type Step struct {
 	Run   func(ctx context.Context, emit Emit) Result
 }
 
-func ok(format string, a ...any) Result   { return Result{true, fmt.Sprintf(format, a...)} }
-func note(format string, a ...any) Result { return Result{false, fmt.Sprintf(format, a...)} }
+func ok(format string, a ...any) Result   { return Result{OK: true, Text: fmt.Sprintf(format, a...)} }
+func note(format string, a ...any) Result { return Result{OK: false, Text: fmt.Sprintf(format, a...)} }
 
+// haveDocker reports whether Docker comparisons can run: COMPARE_DOCKER is
+// not 0, docker is on PATH, and its daemon answers. Checked once.
 func haveDocker(cfg *Config) bool {
-	if !cfg.CompareDocker {
-		return false
-	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		return false
-	}
-	return exec.Command("docker", "info").Run() == nil
+	cfg.dockerOnce.Do(func() {
+		if !cfg.CompareDocker {
+			return
+		}
+		if _, err := exec.LookPath("docker"); err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cfg.docker = exec.CommandContext(ctx, "docker", "info").Run() == nil
+	})
+	return cfg.docker
 }
 
 func allSteps(e *Env) []*Step {
@@ -84,6 +95,9 @@ func allSteps(e *Env) []*Step {
 					if d != nil {
 						emit(KindOut, "docker: "+durs(d))
 					}
+				} else {
+					emit(KindSay, "")
+					emit(KindSay, noDockerText)
 				}
 				return ok("%s", startupVerdict(g, d))
 			},
@@ -121,7 +135,11 @@ func allSteps(e *Env) []*Step {
 			},
 		},
 	}
+	steps = append(steps[:3], append([]*Step{footprintStep(e)}, steps[3:]...)...)
+	steps = append(steps, isolationStep(e))
+	steps = append(steps, dockerStyleSteps(e)...)
 	steps = append(steps, projectSteps(e, gvx)...)
+	steps = append(steps, perfSteps(e)...)
 	steps = append(steps, gpuSteps(e)...)
 	return steps
 }
@@ -225,7 +243,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ". The links resolve now, but it still runs as root with none of your groups: owners it does not know show as nobody, and the team directory from the previous step is out of reach.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !haveDocker(c) {
-				return note("Docker is not available here, so there is nothing to compare.")
+				return ok("%s", noDockerText)
 			}
 			dv := []string{"docker", "run", "--rm", "--pull=never", "--network", "none"}
 			roots := c.MountRoots

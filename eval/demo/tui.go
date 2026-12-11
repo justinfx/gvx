@@ -37,10 +37,13 @@ var (
 )
 
 var groupNames = map[string]string{
-	"run":     "Start and startup",
-	"limits":  "Limits",
-	"project": "You on the project tree",
-	"gpu":     "GPU",
+	"run":       "Start and startup",
+	"limits":    "Limits",
+	"isolation": "Isolation",
+	"docker":    "Like docker run",
+	"perf":      "Performance",
+	"project":   "You on the project tree",
+	"gpu":       "GPU",
 }
 
 type line struct {
@@ -130,7 +133,7 @@ func (m *model) stop(all bool) {
 	st := m.state[m.cur]
 	st.running = false
 	st.run = -1
-	r := Result{false, "stopped before it finished."}
+	r := Result{OK: false, Text: "stopped before it finished."}
 	st.result = &r
 	m.cur = -1
 }
@@ -234,28 +237,55 @@ func (m *model) icon(st *stepState) string {
 
 // sidebar lists every step under its group, with its status.
 func (m *model) sidebar(height int) string {
-	var b strings.Builder
-	b.WriteString(stBrand.Render("gvx demos") + "\n")
-	group := ""
 	inner := sideWidth - 4
-	for i, s := range m.steps {
-		if s.Group != group {
-			group = s.Group
-			b.WriteString("\n" + stGroup.Render(strings.ToUpper(groupNames[group])) + "\n")
+	// The demo list: a line per step and per group heading, with a blank
+	// line before each group when everything fits.
+	type row struct {
+		text string
+		step int // -1 for headings and blanks
+	}
+	build := func(blanks bool) []row {
+		var rows []row
+		group := ""
+		for i, s := range m.steps {
+			if s.Group != group {
+				group = s.Group
+				if blanks && i > 0 {
+					rows = append(rows, row{"", -1})
+				}
+				rows = append(rows, row{stGroup.Render(strings.ToUpper(groupNames[group])), -1})
+			}
+			name := s.Short
+			if name == "" {
+				name = s.Title
+			}
+			w := inner - 5 // icon, space, number, space
+			if lipgloss.Width(name) > w {
+				name = name[:w-1] + "…"
+			}
+			num, label := stNum.Render(fmt.Sprint(i+1)), " "+name
+			if i == m.sel {
+				num, label = stNumSel.Render(fmt.Sprint(i+1)), stSel.Width(w+1).Render(" "+name)
+			}
+			rows = append(rows, row{m.icon(m.state[i]) + " " + num + label, i})
 		}
-		name := s.Short
-		if name == "" {
-			name = s.Title
+		return rows
+	}
+	avail := max(height-2-4, 3) // border, then title, blank, blank, totals
+	rows := build(true)
+	if len(rows) > avail {
+		rows = build(false)
+	}
+	// Still too long: show a window that keeps the selection in view.
+	if len(rows) > avail {
+		at := 0
+		for i, r := range rows {
+			if r.step == m.sel {
+				at = i
+			}
 		}
-		w := inner - 5 // icon, space, number, space
-		if lipgloss.Width(name) > w {
-			name = name[:w-1] + "…"
-		}
-		num, label := stNum.Render(fmt.Sprint(i+1)), " "+name
-		if i == m.sel {
-			num, label = stNumSel.Render(fmt.Sprint(i+1)), stSel.Width(w+1).Render(" "+name)
-		}
-		b.WriteString(m.icon(m.state[i]) + " " + num + label + "\n")
+		start := min(max(at-avail/2, 0), len(rows)-avail)
+		rows = rows[start : start+avail]
 	}
 	var okN, noteN, todo int
 	for _, st := range m.state {
@@ -268,8 +298,13 @@ func (m *model) sidebar(height int) string {
 			noteN++
 		}
 	}
+	var b strings.Builder
+	b.WriteString(stBrand.Render("gvx demos") + "\n\n")
+	for _, r := range rows {
+		b.WriteString(r.text + "\n")
+	}
 	b.WriteString("\n" + stOK.Render(fmt.Sprintf("✓ %d", okN)) + "  " + stNote.Render(fmt.Sprintf("! %d", noteN)) + "  " + stHelp.Render(fmt.Sprintf("· %d to run", todo)))
-	return stPanel.Width(sideWidth - 2).Height(height - 2).Render(b.String())
+	return stPanel.Width(sideWidth - 2).Height(height - 2).MaxHeight(height).Render(b.String())
 }
 
 // detailHeader is the fixed top of the right panel.

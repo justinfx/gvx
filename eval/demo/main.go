@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -37,13 +38,16 @@ type Config struct {
 	ABIVersion    string
 	CompareDocker bool
 	TreeName      string // what users call the project tree, as a noun phrase (site.env PROJECT_TREE_NAME)
+
+	dockerOnce sync.Once
+	docker     bool
 }
 
 func main() {
 	plain := flag.Bool("plain", false, "print the demos as text instead of the full-screen view")
-	only := flag.String("only", "", "run one group: run, limits, project or gpu")
+	only := flag.String("only", "", "run one group: run, limits, isolation, docker, project, perf or gpu")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: gvx-demo [--plain] [--only run|limits|project|gpu]\n\n")
+		fmt.Fprintf(os.Stderr, "usage: gvx-demo [--plain] [--only run|limits|isolation|docker|project|perf|gpu]\n\n")
 		fmt.Fprintf(os.Stderr, "Settings come from eval/site.env or the environment: IMAGE, MOUNT_ROOTS,\n")
 		fmt.Fprintf(os.Stderr, "LINKFARM_DIR, GROUP_DIR, SAFE_TMP, NO_WRITE_PREFIX, ABI_VERSION, COMPARE_DOCKER.\n")
 	}
