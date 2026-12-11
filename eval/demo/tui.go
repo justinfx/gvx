@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -81,6 +82,11 @@ type model struct {
 	ch    chan tea.Msg
 	runs  int
 	stick bool // keep the output scrolled to the end
+
+	sel2    selection // mouse selection in the output panel
+	plain   []string  // the output panel's lines without styling
+	flash   string    // short status shown in the help line
+	flashID int
 }
 
 const sideWidth = 34
@@ -113,6 +119,7 @@ func (m *model) start(i int) {
 	m.cur = i
 	if i == m.sel {
 		m.stick = true
+		m.sel2 = selection{}
 	}
 	ctx := m.env.Begin()
 	go func() {
@@ -182,6 +189,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tea.KeyMsg:
 		return m, m.key(msg)
+	case tea.MouseMsg:
+		cmd := m.mouse(msg)
+		m.refresh()
+		return m, cmd
+	case flashMsg:
+		if msg.id == m.flashID {
+			m.flash = ""
+		}
+		return m, nil
 	}
 	return m, nil
 }
@@ -194,9 +210,11 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	case "up", "k":
 		m.sel = max(m.sel-1, 0)
 		m.stick = true
+		m.sel2 = selection{}
 	case "down", "j", "tab":
 		m.sel = min(m.sel+1, len(m.steps)-1)
 		m.stick = true
+		m.sel2 = selection{}
 	case "enter", " ", "r":
 		m.queue = nil
 		m.start(m.sel)
@@ -211,6 +229,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.next()
 		}
 	case "esc", "s":
+		if m.sel2.active {
+			m.sel2 = selection{}
+			break
+		}
 		m.stop(true)
 	case "pgup", "pgdown", "home", "end", "ctrl+u", "ctrl+d":
 		var cmd tea.Cmd
@@ -360,7 +382,9 @@ func (m *model) refresh() {
 			b.WriteString("\n" + resultBox(*st.result, rw))
 		}
 	}
-	m.vp.SetContent(b.String())
+	content := strings.TrimRight(b.String(), "\n")
+	m.plain = strings.Split(ansi.Strip(content), "\n")
+	m.vp.SetContent(m.highlight(content))
 	if m.stick {
 		m.vp.GotoBottom()
 	}
@@ -416,8 +440,12 @@ func (m *model) View() string {
 	right := stPanel.Width(rw + 2).Height(h - 2).Render(m.detailHeader(rw) + "\n" + m.vp.View())
 	body := lipgloss.JoinHorizontal(lipgloss.Top, m.sidebar(h), right)
 	var help []string
-	for _, kv := range [][2]string{{"↑/↓", "choose"}, {"enter", "run"}, {"a", "run all"}, {"esc", "stop"}, {"pgup/pgdn", "scroll"}, {"q", "quit"}} {
+	for _, kv := range [][2]string{{"↑/↓", "choose"}, {"enter", "run"}, {"a", "run all"}, {"esc", "stop"}, {"drag", "copy"}, {"q", "quit"}} {
 		help = append(help, stKey.Render(kv[0])+" "+stHelp.Render(kv[1]))
 	}
-	return body + "\n " + strings.Join(help, stHelp.Render("  ·  "))
+	foot := strings.Join(help, stHelp.Render("  ·  "))
+	if m.flash != "" {
+		foot = stOK.Render("✓ "+m.flash) + stHelp.Render("  ·  ") + foot
+	}
+	return body + "\n " + foot
 }

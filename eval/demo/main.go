@@ -88,9 +88,10 @@ func main() {
 		runPlain(env, steps)
 		return
 	}
-	// No mouse capture, so the terminal's own text selection keeps working.
+	// The TUI handles the mouse: a drag in the output panel selects and copies
+	// only that panel. Shift+drag still gives the terminal's own selection.
 	m := newModel(env, steps)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gvx-demo:", err)
 	}
