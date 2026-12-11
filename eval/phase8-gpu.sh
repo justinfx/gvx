@@ -12,8 +12,8 @@
 # ABI_VERSION when set. Plus "noabi": systrap without the override, to show
 # whether the host driver version is accepted as is.
 #
-# Optional env: CASES (default "noabi systrap kvm"), ABI_VERSION (default
-# 570.195.03), MB (default 256), GPU_IMAGE (default IMAGE), GPU_BIN,
+# Optional env: CASES (default "noabi systrap kvm"), ABI_VERSION (default: the
+# host driver), MB (default 256), GPU_IMAGE (default IMAGE), GPU_BIN,
 # LOCKDOWN (default true), GVX_GPU_ALLOW_LANDLOCK_V4 (default 1).
 #
 # Writes only in a fresh directory under the tmp allocation (the cudacheck
@@ -39,7 +39,11 @@ command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit
 command -v cc >/dev/null || { echo "FATAL: cc not on PATH"; exit 1; }
 
 CASES=${CASES:-"noabi systrap kvm"}
-ABI_VERSION=${ABI_VERSION:-570.195.03}
+# Empty ABI_VERSION lets rungvx match the host driver, as a user would run it.
+# Set it to force an nvproxy ABI on a host whose exact driver is not supported.
+ABI_VERSION=${ABI_VERSION:-}
+ABI_ARGS=()
+[ -n "$ABI_VERSION" ] && ABI_ARGS=(--gpu-driver-version="$ABI_VERSION")
 MB=${MB:-256}
 GPU_IMAGE=${GPU_IMAGE:-$IMAGE}
 
@@ -61,7 +65,7 @@ r() {
   printf 'R\t%s\t%s\t%s\t%s\t%s\n' "$c" "$n" "$rc" "$((e - s))" "$w$(printf '%s' "$o" | tr '\n' ' ' | cut -c1-220)"
 }
 
-echo "image=$GPU_IMAGE cases=$CASES abi=$ABI_VERSION mb=$MB"
+echo "image=$GPU_IMAGE cases=$CASES abi=${ABI_VERSION:-auto} mb=$MB"
 "$GVX" version </dev/null | head -1
 [ -r "$EVAL_DIR/bin/GPU_EXT_COMMIT" ] && echo "gpu-ext=$(cat "$EVAL_DIR/bin/GPU_EXT_COMMIT")"
 echo "kernel=$(uname -r) landlock_lsm=$(cat /sys/kernel/security/lsm 2>/dev/null | tr , ' ' | grep -qw landlock && echo on || echo off) lockdown=$LOCKDOWN allow_v4=$GVX_GPU_ALLOW_LANDLOCK_V4"
@@ -93,7 +97,7 @@ GUEST='ls -l /dev/nvidia* 2>&1 | tr -s " " | cut -d" " -f1,5,6,10 | tr "\n" ";";
 for c in $CASES; do
   case $c in
     noabi) B=(--backend=systrap); A=() ;;
-    systrap|kvm) B=(--backend="$c"); A=(--gpu-driver-version="$ABI_VERSION") ;;
+    systrap|kvm) B=(--backend="$c"); A=("${ABI_ARGS[@]}") ;;
     *) echo "unknown case $c"; continue ;;
   esac
   G=("$GVX" run "${LK[@]}" "${B[@]}" --gpus=all "${A[@]}" "${V[@]}" "$GPU_IMAGE")

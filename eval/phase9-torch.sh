@@ -12,8 +12,8 @@
 # With TORCH_IMAGE set, runs that image's python instead (no host env).
 # The host driver's user-space files are mounted read only as in phase 8.
 #
-# Optional env: CASES (default "systrap kvm"), ABI_VERSION (default
-# 570.195.03), HOST_PYTHON (default python3), TORCH_IMAGE, TIMEOUT (seconds
+# Optional env: CASES (default "systrap kvm"), ABI_VERSION (default: the
+# host driver), HOST_PYTHON (default python3), TORCH_IMAGE, TIMEOUT (seconds
 # per run, default 900), GPU_BIN, LOCKDOWN (default true),
 # GVX_GPU_ALLOW_LANDLOCK_V4 (default 1).
 #
@@ -39,7 +39,11 @@ LK=(); [ "$LOCKDOWN" = true ] || LK=(-lockdown=false)
 command -v nvidia-smi >/dev/null || { echo "FATAL: nvidia-smi not on PATH"; exit 1; }
 
 CASES=${CASES:-"systrap kvm"}
-ABI_VERSION=${ABI_VERSION:-570.195.03}
+# Empty ABI_VERSION lets rungvx match the host driver, as a user would run it.
+# Set it to force an nvproxy ABI on a host whose exact driver is not supported.
+ABI_VERSION=${ABI_VERSION:-}
+ABI_ARGS=()
+[ -n "$ABI_VERSION" ] && ABI_ARGS=(--gpu-driver-version="$ABI_VERSION")
 TORCH_IMAGE=${TORCH_IMAGE:-}
 HOST_PYTHON=${HOST_PYTHON:-python3}
 TIMEOUT=${TIMEOUT:-900}
@@ -61,7 +65,7 @@ r() {
   printf '%s\n' "$o" | grep -E '^(OK|FAIL)|Error|error' | head -20 | cut -c1-240 | sed 's/^/    /'
 }
 
-echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=$ABI_VERSION"
+echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=${ABI_VERSION:-auto}"
 "$GVX" version </dev/null | head -1
 [ -r "$EVAL_DIR/bin/GPU_EXT_COMMIT" ] && echo "gpu-ext=$(cat "$EVAL_DIR/bin/GPU_EXT_COMMIT")"
 echo "kernel=$(uname -r) landlock_lsm=$(cat /sys/kernel/security/lsm 2>/dev/null | tr , ' ' | grep -qw landlock && echo on || echo off) lockdown=$LOCKDOWN allow_v4=$GVX_GPU_ALLOW_LANDLOCK_V4"
@@ -114,7 +118,7 @@ for c in $CASES; do
     systrap|kvm) B=(--backend="$c") ;;
     *) echo "unknown case $c"; continue ;;
   esac
-  G=("$GVX" run "${LK[@]}" "${B[@]}" --gpus=all --gpu-driver-version="$ABI_VERSION" "${ENVM[@]}" "${V[@]}" "${RUN[@]}")
+  G=("$GVX" run "${LK[@]}" "${B[@]}" --gpus=all "${ABI_ARGS[@]}" "${ENVM[@]}" "${V[@]}" "${RUN[@]}")
   # Run twice: the first includes cold loads (and an image pull with TORCH_IMAGE).
   r "$c" torch1 "${G[@]}"
   r "$c" torch2 "${G[@]}"

@@ -16,7 +16,7 @@
 # the local-disk torch control.
 #
 # Optional env: CASES (default "systrap", plus "kvm" when /dev/kvm is usable),
-# ABI_VERSION (default 570.195.03), HOST_PYTHON (default python3),
+# ABI_VERSION (default: the host driver), HOST_PYTHON (default python3),
 # TORCH_IMAGE, TIMEOUT (seconds per run, default 900), GPU_BIN, LOCKDOWN
 # (default true), GVX_GPU_ALLOW_LANDLOCK_V4 (default 1).
 #
@@ -42,7 +42,11 @@ if [ -z "${CASES:-}" ]; then
   CASES=systrap
   [ -r /dev/kvm ] && [ -w /dev/kvm ] && CASES="systrap kvm"
 fi
-ABI_VERSION=${ABI_VERSION:-570.195.03}
+# Empty ABI_VERSION lets rungvx match the host driver, as a user would run it.
+# Set it to force an nvproxy ABI on a host whose exact driver is not supported.
+ABI_VERSION=${ABI_VERSION:-}
+ABI_ARGS=()
+[ -n "$ABI_VERSION" ] && ABI_ARGS=(--gpu-driver-version="$ABI_VERSION")
 TORCH_IMAGE=${TORCH_IMAGE:-}
 HOST_PYTHON=${HOST_PYTHON:-python3}
 TIMEOUT=${TIMEOUT:-900}
@@ -78,7 +82,7 @@ r() {
 }
 
 NGPU=$(nvidia-smi -L | grep -c '^GPU ')
-echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=$ABI_VERSION gpus=$NGPU"
+echo "image=${TORCH_IMAGE:-$IMAGE (host env)} cases=$CASES abi=${ABI_VERSION:-auto} gpus=$NGPU"
 "$GVX" version </dev/null | head -1
 [ -r "$EVAL_DIR/bin/GPU_EXT_COMMIT" ] && echo "gpu-ext=$(cat "$EVAL_DIR/bin/GPU_EXT_COMMIT")"
 echo "kernel=$(uname -r) lockdown=$LOCKDOWN allow_v4=$GVX_GPU_ALLOW_LANDLOCK_V4"
@@ -160,7 +164,7 @@ fi
 # sets G.
 gvx_cmd() {
   local c=$1; shift
-  G=("$GVX" run "${LK[@]}" --backend="$c" --gpus=all --gpu-driver-version="$ABI_VERSION" "${ENVM[@]}" "${V[@]}" "$@" "$IMG")
+  G=("$GVX" run "${LK[@]}" --backend="$c" --gpus=all "${ABI_ARGS[@]}" "${ENVM[@]}" "${V[@]}" "$@" "$IMG")
 }
 
 # One sandbox in the background; output and timing to files under WD.
