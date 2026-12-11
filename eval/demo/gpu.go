@@ -39,6 +39,23 @@ type gpuRig struct {
 	script string
 	args   []string // rungvx run arguments before the image
 	host   float64  // TFLOPS of the baseline run
+	abiMsg string   // set when the demo picked the nvproxy ABI itself
+}
+
+// sameABI maps host drivers that this nvproxy build does not list yet to a
+// listed release with the same ABI (gVisor nvidia_driver_differ found no
+// change). 570.211.01 is registered upstream in gvisor/gvisor#18329; drop the
+// entry once that is vendored.
+var sameABI = map[string]string{
+	"570.211.01": "570.195.03",
+}
+
+func hostDriver() string {
+	out, err := exec.Command("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(firstLine(string(out)))
 }
 
 func (g *gpuRig) setup(e *Env) error {
@@ -73,8 +90,15 @@ print(os.path.realpath(sys.prefix)); print(os.path.realpath(os.path.dirname(os.p
 	g.py = py
 	os.Setenv("GVX_GPU_ALLOW_LANDLOCK_V4", envOr("GVX_GPU_ALLOW_LANDLOCK_V4", "1"))
 	a := []string{c.GVXGPU, "run", "--gpus=all"}
-	if c.ABIVersion != "" {
-		a = append(a, "--gpu-driver-version="+c.ABIVersion)
+	abi := c.ABIVersion
+	if abi == "" {
+		if drv := hostDriver(); sameABI[drv] != "" {
+			abi = sameABI[drv]
+			g.abiMsg = fmt.Sprintf("Driver %s is not in this nvproxy build yet; using the %s ABI, which is the same.", drv, abi)
+		}
+	}
+	if abi != "" {
+		a = append(a, "--gpu-driver-version="+abi)
 	}
 	a = append(a, e.HostEnv(append(dirs, filepath.Dir(py))...)...)
 	a = append(a, driverMounts()...)
@@ -130,8 +154,10 @@ func gpuSteps(e *Env) []*Step {
 				if err := g.setup(e); err != nil {
 					return note("%v", err)
 				}
-				drv, _ := exec.Command("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader").Output()
-				emit(KindSay, "driver "+firstLine(string(drv)))
+				emit(KindSay, "driver "+hostDriver())
+				if g.abiMsg != "" {
+					emit(KindSay, g.abiMsg)
+				}
 				out, _ := e.Run(ctx, emit, true, g.py, g.script)
 				v, okv := parseTFLOPS(out)
 				if !okv {
