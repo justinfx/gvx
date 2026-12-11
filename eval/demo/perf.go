@@ -36,8 +36,11 @@ func perfVerdict(what string, host, gvx []time.Duration) string {
 
 // compare times host and gvx alternately, 3 rounds each.
 func (e *Env) compare(ctx context.Context, emit Emit, host, gvx []string) (hs, gs []time.Duration, ok bool) {
-	emit(KindCmd, displayCommand(host, e.Cfg.EvalDir)+"   (host)")
-	emit(KindCmd, displayCommand(gvx, e.Cfg.EvalDir)+"   (gvx)")
+	emit(KindSay, "On the host:")
+	emit(KindCmd, displayCommand(host, e.Cfg.EvalDir))
+	emit(KindSay, "In gvx:")
+	emit(KindCmd, displayCommand(gvx, e.Cfg.EvalDir))
+	emit(KindSay, "")
 	for i := 1; i <= 3; i++ {
 		h, err := e.Time(ctx, host...)
 		if err != nil {

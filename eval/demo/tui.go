@@ -333,12 +333,26 @@ func (m *model) refresh() {
 	case !st.running && st.result == nil && len(st.lines) == 0:
 		b.WriteString(stHelp.Render("Not run yet. Press enter to run this demo, or a to run all of them."))
 	default:
-		for _, l := range st.lines {
-			t := l.text
+		prevBlank := true
+		for i, l := range st.lines {
 			if l.kind == KindCmd {
-				t = stCmd.Render("❯ " + strings.TrimPrefix(t, "$ "))
+				// A blank line before a command, unless a heading line
+				// ("On the host:") introduces it.
+				if !prevBlank && (i == 0 || st.lines[i-1].kind != KindSay) {
+					b.WriteString("\n")
+				}
+				// Wrapped lines hang under the command, after the prompt.
+				body := lipgloss.NewStyle().Width(rw - 2).Render(strings.TrimPrefix(l.text, "$ "))
+				body = strings.ReplaceAll(body, "\n", "\n  ")
+				b.WriteString(stCmd.Render("❯ "+body) + "\n")
+				prevBlank = false
+				continue
 			}
-			b.WriteString(wrap.Render(t) + "\n")
+			if l.kind == KindSay && l.text != "" && i > 0 && st.lines[i-1].kind != KindSay {
+				b.WriteString("\n")
+			}
+			b.WriteString(wrap.Render(l.text) + "\n")
+			prevBlank = l.text == ""
 		}
 		if st.running {
 			b.WriteString(m.spin.View() + stRunning.Render(" running... (esc stops)"))
