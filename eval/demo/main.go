@@ -36,7 +36,7 @@ type Config struct {
 	NoWritePrefix string
 	ABIVersion    string
 	CompareDocker bool
-	TreeName      string // what users call the project tree (site.env PROJECT_TREE_NAME)
+	TreeName      string // what users call the project tree, as a noun phrase (site.env PROJECT_TREE_NAME)
 }
 
 func main() {
@@ -139,7 +139,7 @@ func loadConfig() (*Config, error) {
 		NoWritePrefix: get("NO_WRITE_PREFIX", ""),
 		ABIVersion:    get("ABI_VERSION", ""),
 		CompareDocker: get("COMPARE_DOCKER", "1") == "1",
-		TreeName:      get("PROJECT_TREE_NAME", "project tree"),
+		TreeName:      get("PROJECT_TREE_NAME", "the project tree"),
 	}
 	if c.Image == "" {
 		return nil, errors.New("set IMAGE in " + site + " or the environment")

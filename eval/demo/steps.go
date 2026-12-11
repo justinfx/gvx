@@ -126,6 +126,14 @@ func allSteps(e *Env) []*Step {
 	return steps
 }
 
+// capFirst capitalizes the first letter, for a name that starts a sentence.
+func capFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
 func durs(ds []time.Duration) string {
 	s := make([]string, len(ds))
 	for i, d := range ds {
@@ -169,8 +177,8 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 			},
 		},
 		{
-			Group: "project", Title: "Your " + c.TreeName + ", as it is on the host", Short: "Your " + c.TreeName,
-			What: "the " + c.TreeName + " is built as a link farm: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups. That is hard for Docker twice over. A container only sees what is bind-mounted, so the absolute links point at nothing unless every storage area is mounted too. And it runs as root with none of your groups, so group-protected areas are denied and owners show as nobody. gvx runs as you, with all your groups, shows the links as they are and follows them, automounts included. (Owners print as numbers because the image has no entries for site users.)",
+			Group: "project", Title: capFirst(c.TreeName) + " looks the same in gvx", Short: capFirst(c.TreeName),
+			What: capFirst(c.TreeName) + ", where projects and shots live, is a link farm under the hood: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups. That makes it hard for Docker in two ways. A container only sees what is bind-mounted, so the absolute links point at nothing unless every storage area is mounted too. And it runs as root with none of your groups, so group-protected areas are denied and owners show as nobody. gvx runs as you, with all your groups, shows the links as they are and follows them, automounts included. (Owners print as numbers because the image has no entries for site users.)",
 			Run: func(ctx context.Context, emit Emit) Result {
 				l := link()
 				if l == "" {
@@ -180,9 +188,9 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 					shellQuote(c.LinkfarmDir), shellQuote(l), shellQuote(l), shellQuote(l))
 				out, err := e.Run(ctx, emit, true, gvx(append(host, c.Image, "sh", "-c", script)...)...)
 				if err != nil || strings.Contains(out, "Permission denied") || strings.Contains(out, "No such file") {
-					return note("the %s was not fully readable in gvx (see above).", c.TreeName)
+					return note("%s was not fully readable in gvx (see above).", capFirst(c.TreeName))
 				}
-				return ok("the %s looks the same as on the host: its links show their real targets and resolve into automounted storage.", c.TreeName)
+				return ok("%s looks the same as on the host: its links show their real targets and resolve into automounted storage.", capFirst(c.TreeName))
 			},
 		},
 	}
@@ -213,8 +221,8 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 		})
 	}
 	steps = append(steps, &Step{
-		Group: "project", Title: "Compare: the " + c.TreeName + " in rootless Docker", Short: "Docker comparison",
-		What: "rootless Docker with every storage area mounted read only, the most it can do for the " + c.TreeName + ". The links resolve now, but it still runs as root with none of your groups: owners it does not know show as nobody, and the team directory from the previous step is out of reach.",
+		Group: "project", Title: "Compare: " + c.TreeName + " in rootless Docker", Short: "Docker comparison",
+		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ". The links resolve now, but it still runs as root with none of your groups: owners it does not know show as nobody, and the team directory from the previous step is out of reach.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !haveDocker(c) {
 				return note("Docker is not available here, so there is nothing to compare.")
