@@ -196,19 +196,27 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 		},
 		{
 			Group: "project", Title: capFirst(c.TreeName) + " looks the same in gvx", Short: capFirst(c.TreeName),
-			What: capFirst(c.TreeName) + ", where projects and shots live, is a link farm under the hood: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups. That makes it hard for Docker in two ways. A container only sees what is bind-mounted, so the absolute links point at nothing unless every storage area is mounted too. And it runs as root with none of your groups, so group-protected areas are denied and owners show as nobody. gvx runs as you, with all your groups, shows the links as they are and follows them, automounts included. (Owners print as numbers because the image has no entries for site users.)",
+			What: capFirst(c.TreeName) + ", where projects and shots live, is a link farm under the hood: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups. A container only sees what is bind-mounted, so in Docker the absolute links point at nothing unless every storage area is mounted too. gvx runs as you, shows the links as they are and follows them, automounts included. The same listing runs on the host and in gvx, and must match line for line, including the places you cannot read on the host either. (Owners print as numbers so both sides compare the same.)",
 			Run: func(ctx context.Context, emit Emit) Result {
 				l := link()
 				if l == "" {
 					return note("no absolute symlink directly in %s.", c.LinkfarmDir)
 				}
-				script := fmt.Sprintf("ls -l %s | head -6; echo; echo %s '->' $(readlink %s); ls %s/ | head -5",
+				script := fmt.Sprintf("ls -ln --time-style=+%%s %s 2>&1 | head -6; echo; echo %s '->' $(readlink %s); ls %s/ 2>&1 | head -5",
 					shellQuote(c.LinkfarmDir), shellQuote(l), shellQuote(l), shellQuote(l))
+				hostOut, _ := e.Run(ctx, emit, false, "sh", "-c", script)
 				out, err := e.Run(ctx, emit, true, gvx(append(host, c.Image, "sh", "-c", script)...)...)
-				if err != nil || strings.Contains(out, "Permission denied") || strings.Contains(out, "No such file") {
-					return note("%s was not fully readable in gvx (see above).", capFirst(c.TreeName))
+				if err != nil {
+					return note("the listing failed in gvx (see above).")
 				}
-				return ok("%s looks the same as on the host: its links show their real targets and resolve into automounted storage.", capFirst(c.TreeName))
+				if h, g, same := firstDiff(hostOut, out); !same {
+					emit(KindSay, "")
+					emit(KindSay, "First difference:")
+					emit(KindOut, "  host: "+h)
+					emit(KindOut, "  gvx:  "+g)
+					return note("the listing in gvx differs from the host (see above).")
+				}
+				return ok("%s looks exactly as it does on the host: the same entries, owners and links, and the links resolve into automounted storage.", capFirst(c.TreeName))
 			},
 		},
 	}
@@ -240,7 +248,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 	}
 	steps = append(steps, &Step{
 		Group: "project", Title: "Compare: " + c.TreeName + " in rootless Docker", Short: "Docker comparison",
-		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ". The links resolve now, but it still runs as root with none of your groups: owners it does not know show as nobody, and the team directory from the previous step is out of reach.",
+		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ". The links resolve now, and file access still works through your groups. But inside the container you are root, and every owner and group it cannot map shows as nobody (65534), so anything that checks who you are or who owns a file sees the wrong answer. gvx shows your real uid, groups and owners.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !haveDocker(c) {
 				return ok("%s", noDockerText)
@@ -253,26 +261,14 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 			for _, r := range roots {
 				dv = append(dv, "-v", r+":"+r+":ro")
 			}
-			_, _ = e.Run(ctx, emit, true, append(dv, c.Image, "sh", "-c", "id; ls -l "+shellQuote(c.LinkfarmDir)+" | head -4")...)
-			if c.GroupDir == "" {
-				return ok("Docker reads the trees, but as root with no groups, and owners show as nobody.")
-			}
-			gd, err := groupDir(e)
+			out, err := e.Run(ctx, emit, true, append(dv, c.Image, "sh", "-c", "id; ls -ln "+shellQuote(c.LinkfarmDir)+" | head -4")...)
 			if err != nil {
-				return note("%v", err)
+				return note("the Docker run failed (see above).")
 			}
-			f := filepath.Join(gd, fmt.Sprintf("gvx-demo-docker-%d.txt", os.Getpid()))
-			e.RemoveLater(f)
-			emit(KindSay, "")
-			emit(KindSay, "The same job output write, in Docker:")
-			_, _ = e.Run(ctx, emit, true, "docker", "run", "--rm", "--pull=never", "--network", "none", "-v", gd+":"+gd, c.Image,
-				"sh", "-c", "echo written in docker >"+shellQuote(f)+" && echo ok")
-			if _, err := os.Stat(f); err == nil {
-				emit(KindSay, "From the host:")
-				_, _ = e.Run(ctx, emit, true, "stat", "-c", "%A %U:%G %n", f)
-				return note("Docker could write into the team directory, as %s.", ownerOf(f))
+			if strings.Contains(out, "uid=0") && strings.Contains(out, "65534") {
+				return ok("Docker reaches %s once every storage area is mounted, but inside it you are root and the owners show as nobody (65534). In gvx you are you, and the owners are real.", c.TreeName)
 			}
-			return ok("Docker could not write the job output into the team directory that gvx wrote into as you.")
+			return ok("Docker reaches %s once every storage area is mounted (compare the identity and owners above with gvx).", c.TreeName)
 		},
 	})
 	return steps
@@ -325,4 +321,24 @@ func orDash(s string) string {
 		return "missing"
 	}
 	return s
+}
+
+// firstDiff compares two outputs line by line and returns the first lines
+// that differ, or same=true.
+func firstDiff(a, b string) (la, lb string, same bool) {
+	x := strings.Split(strings.TrimRight(a, "\n"), "\n")
+	y := strings.Split(strings.TrimRight(b, "\n"), "\n")
+	for i := 0; i < len(x) || i < len(y); i++ {
+		var p, q string
+		if i < len(x) {
+			p = x[i]
+		}
+		if i < len(y) {
+			q = y[i]
+		}
+		if p != q {
+			return p, q, false
+		}
+	}
+	return "", "", true
 }

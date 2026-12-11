@@ -94,3 +94,15 @@ func TestAtoiAfter(t *testing.T) {
 		t.Errorf("got %d", n)
 	}
 }
+
+func TestFirstDiff(t *testing.T) {
+	if _, _, same := firstDiff("a\nb\n", "a\nb"); !same {
+		t.Error("equal outputs differ")
+	}
+	if h, g, same := firstDiff("a\nb\nc", "a\nx\nc"); same || h != "b" || g != "x" {
+		t.Errorf("got %q %q %v", h, g, same)
+	}
+	if h, g, same := firstDiff("a", "a\nextra"); same || h != "" || g != "extra" {
+		t.Errorf("got %q %q %v", h, g, same)
+	}
+}
