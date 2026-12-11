@@ -51,7 +51,7 @@ func TestModelLayoutAndNavigation(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	v := m.View()
-	for _, want := range []string{"START AND STARTUP", "GPU", "1 one", "3 three", "· 3 to run", "1. one", "What this shows:", "Not run yet"} {
+	for _, want := range []string{"START AND STARTUP", "GPU", "one", "three", "· 3 to run", "1/3", "What this shows:", "Not run yet"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("first view lacks %q:\n%s", want, v)
 		}
@@ -62,7 +62,7 @@ func TestModelLayoutAndNavigation(t *testing.T) {
 	if m.cur >= 0 || m.state[1].result != nil {
 		t.Fatal("selection started a run")
 	}
-	if !strings.Contains(m.View(), "2. two") {
+	if !strings.Contains(m.View(), "2/3") {
 		t.Error("detail panel did not follow the selection")
 	}
 

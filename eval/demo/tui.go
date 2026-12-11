@@ -28,6 +28,9 @@ var (
 	stKey     = lipgloss.NewStyle().Bold(true)
 	stGroup   = lipgloss.NewStyle().Bold(true).Foreground(cMuted)
 	stSel     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(cAccent)
+	stNum     = lipgloss.NewStyle().Foreground(cMuted).Faint(true).Width(2).Align(lipgloss.Right)
+	stNumSel  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(cAccent).Width(2).Align(lipgloss.Right)
+	stBadge   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(cAccent).Padding(0, 1)
 	stRunning = lipgloss.NewStyle().Foreground(cNote)
 	stPanel   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cMuted).Padding(0, 1)
 	stResult  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
@@ -250,14 +253,15 @@ func (m *model) sidebar(height int) string {
 		if name == "" {
 			name = s.Title
 		}
-		label := fmt.Sprintf("%2d %s", i+1, name)
-		if lipgloss.Width(label) > inner-2 {
-			label = label[:inner-3] + "…"
+		w := inner - 5 // icon, space, number, space
+		if lipgloss.Width(name) > w {
+			name = name[:w-1] + "…"
 		}
+		num, label := stNum.Render(fmt.Sprint(i+1)), " "+name
 		if i == m.sel {
-			label = stSel.Width(inner - 2).Render(label)
+			num, label = stNumSel.Render(fmt.Sprint(i+1)), stSel.Width(w+1).Render(" "+name)
 		}
-		b.WriteString(m.icon(m.state[i]) + " " + label + "\n")
+		b.WriteString(m.icon(m.state[i]) + " " + num + label + "\n")
 	}
 	var okN, noteN, todo int
 	for _, st := range m.state {
@@ -279,7 +283,7 @@ func (m *model) detailHeader(width int) string {
 	s := m.steps[m.sel]
 	wrap := lipgloss.NewStyle().Width(width)
 	_ = wrap
-	return stTitle.Render(fmt.Sprintf("%d. %s", m.sel+1, s.Title)) + "\n\n" +
+	return stBadge.Render(fmt.Sprintf("%d/%d", m.sel+1, len(m.steps))) + " " + stTitle.Render(s.Title) + "\n\n" +
 		stWhat.Width(width-2).Render(stLabel.Render("What this shows: ")+s.What) + "\n"
 }
 
