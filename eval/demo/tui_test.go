@@ -69,7 +69,7 @@ func TestModelLayoutAndNavigation(t *testing.T) {
 	press(m, "enter")
 	drain(t, m)
 	v = m.View()
-	for _, want := range []string{"$ echo two", "out of two", "Note: two done", "! 1"} {
+	for _, want := range []string{"❯ echo two", "out of two", "Note: two done", "! 1"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("after running two, view lacks %q:\n%s", want, v)
 		}

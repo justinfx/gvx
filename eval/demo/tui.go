@@ -4,22 +4,33 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
 var (
-	stTitle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
+	cAccent = lipgloss.AdaptiveColor{Light: "#5A4FCF", Dark: "#9D8CFF"}
+	cMuted  = lipgloss.AdaptiveColor{Light: "#8A8A8A", Dark: "#6C6C6C"}
+	cOK     = lipgloss.AdaptiveColor{Light: "#1A7F37", Dark: "#56D364"}
+	cNote   = lipgloss.AdaptiveColor{Light: "#9A6700", Dark: "#E3B341"}
+	cCmd    = lipgloss.AdaptiveColor{Light: "#0969DA", Dark: "#79C0FF"}
+
+	stBrand   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(cAccent).Padding(0, 1)
+	stTitle   = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
 	stLabel   = lipgloss.NewStyle().Bold(true)
-	stCmd     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	stOK      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("2"))
-	stNote    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("3"))
-	stHelp    = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	stGroup   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("8"))
-	stSel     = lipgloss.NewStyle().Bold(true).Reverse(true)
-	stRunning = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	stPanel   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
+	stWhat    = lipgloss.NewStyle().Italic(true).Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cAccent).PaddingLeft(1)
+	stCmd     = lipgloss.NewStyle().Foreground(cCmd)
+	stOK      = lipgloss.NewStyle().Bold(true).Foreground(cOK)
+	stNote    = lipgloss.NewStyle().Bold(true).Foreground(cNote)
+	stHelp    = lipgloss.NewStyle().Foreground(cMuted)
+	stKey     = lipgloss.NewStyle().Bold(true)
+	stGroup   = lipgloss.NewStyle().Bold(true).Foreground(cMuted)
+	stSel     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(cAccent)
+	stRunning = lipgloss.NewStyle().Foreground(cNote)
+	stPanel   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cMuted).Padding(0, 1)
+	stResult  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
 )
 
 var groupNames = map[string]string{
@@ -59,6 +70,7 @@ type model struct {
 	queue []int // steps waiting to run after the current one ("a")
 	cur   int   // running step, or -1
 	vp    viewport.Model
+	spin  spinner.Model
 	w, h  int
 	ch    chan tea.Msg
 	runs  int
@@ -69,13 +81,14 @@ const sideWidth = 34
 
 func newModel(e *Env, steps []*Step) *model {
 	m := &model{env: e, steps: steps, ch: make(chan tea.Msg, 256), cur: -1, stick: true}
+	m.spin = spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(stRunning))
 	for range steps {
 		m.state = append(m.state, &stepState{})
 	}
 	return m
 }
 
-func (m *model) Init() tea.Cmd { return m.wait() }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.wait(), m.spin.Tick) }
 
 // wait delivers the next message from the running step.
 func (m *model) wait() tea.Cmd {
@@ -155,6 +168,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refresh()
 		}
 		return m, m.wait()
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		if m.cur >= 0 {
+			m.refresh()
+		}
+		return m, cmd
 	case tea.MouseMsg:
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
@@ -203,10 +223,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-func icon(st *stepState) string {
+func (m *model) icon(st *stepState) string {
 	switch {
 	case st.running:
-		return stRunning.Render("◐")
+		return m.spin.View()
 	case st.result == nil:
 		return stHelp.Render("·")
 	case st.result.OK:
@@ -218,7 +238,7 @@ func icon(st *stepState) string {
 // sidebar lists every step under its group, with its status.
 func (m *model) sidebar(height int) string {
 	var b strings.Builder
-	b.WriteString(stTitle.Render("gvx demos") + "\n")
+	b.WriteString(stBrand.Render("gvx demos") + "\n")
 	group := ""
 	inner := sideWidth - 4
 	for i, s := range m.steps {
@@ -231,9 +251,9 @@ func (m *model) sidebar(height int) string {
 			label = label[:inner-3] + "…"
 		}
 		if i == m.sel {
-			label = stSel.Render(label)
+			label = stSel.Width(inner - 2).Render(label)
 		}
-		b.WriteString(icon(m.state[i]) + " " + label + "\n")
+		b.WriteString(m.icon(m.state[i]) + " " + label + "\n")
 	}
 	var okN, noteN, todo int
 	for _, st := range m.state {
@@ -254,8 +274,9 @@ func (m *model) sidebar(height int) string {
 func (m *model) detailHeader(width int) string {
 	s := m.steps[m.sel]
 	wrap := lipgloss.NewStyle().Width(width)
+	_ = wrap
 	return stTitle.Render(fmt.Sprintf("%d. %s", m.sel+1, s.Title)) + "\n\n" +
-		wrap.Render(stLabel.Render("What this shows: ")+s.What) + "\n"
+		stWhat.Width(width-2).Render(stLabel.Render("What this shows: ")+s.What) + "\n"
 }
 
 // refresh sizes the output viewport and fills it with the selected step.
@@ -278,20 +299,28 @@ func (m *model) refresh() {
 		for _, l := range st.lines {
 			t := l.text
 			if l.kind == KindCmd {
-				t = stCmd.Render(t)
+				t = stCmd.Render("❯ " + strings.TrimPrefix(t, "$ "))
 			}
 			b.WriteString(wrap.Render(t) + "\n")
 		}
 		if st.running {
-			b.WriteString(stRunning.Render("running... (esc stops)"))
+			b.WriteString(m.spin.View() + stRunning.Render(" running... (esc stops)"))
 		} else if st.result != nil {
-			b.WriteString("\n" + wrap.Render(resultLine(*st.result)))
+			b.WriteString("\n" + resultBox(*st.result, rw))
 		}
 	}
 	m.vp.SetContent(b.String())
 	if m.stick {
 		m.vp.GotoBottom()
 	}
+}
+
+func resultBox(r Result, width int) string {
+	c := cOK
+	if !r.OK {
+		c = cNote
+	}
+	return stResult.BorderForeground(c).Width(width - 2).Render(resultLine(r))
 }
 
 func resultLine(r Result) string {
@@ -309,6 +338,9 @@ func (m *model) View() string {
 	rw := max(m.w-sideWidth-4, 20)
 	right := stPanel.Width(rw + 2).Height(h - 2).Render(m.detailHeader(rw) + "\n" + m.vp.View())
 	body := lipgloss.JoinHorizontal(lipgloss.Top, m.sidebar(h), right)
-	help := "↑/↓ choose · enter run · a run all · esc stop · pgup/pgdn scroll · q quit"
-	return body + "\n" + stHelp.Render(help)
+	var help []string
+	for _, kv := range [][2]string{{"↑/↓", "choose"}, {"enter", "run"}, {"a", "run all"}, {"esc", "stop"}, {"pgup/pgdn", "scroll"}, {"q", "quit"}} {
+		help = append(help, stKey.Render(kv[0])+" "+stHelp.Render(kv[1]))
+	}
+	return body + "\n " + strings.Join(help, stHelp.Render("  ·  "))
 }
