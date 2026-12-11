@@ -114,7 +114,7 @@ demo_run() {
   fi
 
   title "Nothing left running afterwards"
-  show sh -c "pgrep -u $(id -u) -fa 'rungvx|runsc' | grep -v pgrep || echo 'no gvx processes'"
+  show sh -c "pgrep -u $(id -u) -a -x 'rungvx|rungvx-ext|runsc|gvx' || echo 'no gvx processes'"
 }
 
 demo_limits() {
@@ -234,7 +234,10 @@ demo_project() {
 
   if have_docker; then
     title "The same link farm in rootless Docker, for comparison"
-    show docker run --rm --pull=never --network none -v "$LINKFARM_DIR:$LINKFARM_DIR:ro" "$IMAGE" \
+    local dv=() t
+    for t in ${MOUNT_ROOTS:-$LINKFARM_DIR}; do dv+=(-v "$t:$t:ro"); done
+    say "Same read-only trees, mounted the Docker way:"
+    show docker run --rm --pull=never --network none "${dv[@]}" "$IMAGE" \
       sh -c "id; ls -l '$LINKFARM_DIR' | head -4; ls '$link/' 2>&1 | head -3" 2>&1
   fi
 }
