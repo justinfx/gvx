@@ -112,3 +112,27 @@ func TestModelStop(t *testing.T) {
 		t.Errorf("result replaced by the stopped run: %q", m.state[0].result.Text)
 	}
 }
+
+func TestReportAfterQuit(t *testing.T) {
+	gpu := &Step{Group: "gpu", Title: "GPU: the same work inside gvx", What: "w", Run: func(ctx context.Context, emit Emit) Result {
+		emit(KindOut, "  round 1: host 86.4, gvx 87.2 TFLOPS")
+		return Result{true, "same speed"}
+	}}
+	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{fakeStep("run", "one", true), fakeStep("run", "two", false), gpu})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "enter")
+	drain(t, m)
+	press(m, "down")
+	press(m, "down")
+	press(m, "enter")
+	drain(t, m)
+	got := m.report()
+	for _, want := range []string{" 1 ok    one: one done", " 3 ok    GPU: the same work inside gvx: same speed", "round 1: host 86.4, gvx 87.2 TFLOPS"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "two") {
+		t.Errorf("report lists a demo that did not run:\n%s", got)
+	}
+}

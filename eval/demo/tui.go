@@ -323,6 +323,32 @@ func (m *model) refresh() {
 	}
 }
 
+// report is the plain text left in the terminal after the TUI closes: every
+// demo that ran, with its result, so it can be read and copied afterwards.
+func (m *model) report() string {
+	var b strings.Builder
+	for i, s := range m.steps {
+		st := m.state[i]
+		if st.result == nil {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("gvx demo results\n")
+		}
+		mark := "ok  "
+		if !st.result.OK {
+			mark = "note"
+		}
+		fmt.Fprintf(&b, "%2d %s  %s: %s\n", i+1, mark, s.Title, st.result.Text)
+		for _, l := range st.lines {
+			if strings.HasPrefix(l.text, "  round ") {
+				b.WriteString("          " + strings.TrimSpace(l.text) + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
 func resultBox(r Result, width int) string {
 	c := cOK
 	if !r.OK {

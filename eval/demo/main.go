@@ -84,11 +84,14 @@ func main() {
 		runPlain(env, steps)
 		return
 	}
-	p := tea.NewProgram(newModel(env, steps), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// No mouse capture, so the terminal's own text selection keeps working.
+	m := newModel(env, steps)
+	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gvx-demo:", err)
 	}
 	env.Cancel()
+	fmt.Print(m.report())
 }
 
 // loadConfig finds the eval directory and reads site.env through bash, so the
