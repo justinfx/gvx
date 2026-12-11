@@ -254,9 +254,6 @@ func displayCommand(args []string, evalDir string) string {
 			out = append(out, "-v", shellQuote(args[i]))
 			continue
 		}
-		if i == 0 {
-			a = strings.TrimPrefix(a, filepath.Join(evalDir, "bin")+"/")
-		}
 		out = append(out, shellQuote(a))
 	}
 	s := "$ " + strings.Join(out, " ")

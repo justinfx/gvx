@@ -54,7 +54,7 @@ func TestStartupVerdict(t *testing.T) {
 func TestDisplayCommand(t *testing.T) {
 	got := displayCommand([]string{"/e/bin/rungvx", "run", "--mount", "type=bind,src=/proj,dst=/proj,readonly", "-e", "PATH=/a:/b",
 		"-v", "/usr/lib/x/libcuda.so:/usr/lib/libcuda.so.1:ro", "img", "sh", "-c", `echo "hi"; ls 'a b'`}, "/e")
-	want := `$ rungvx run --mount /proj -e PATH=... img sh -c 'echo "hi"; ls '\''a b'\''' (+ 1 host driver files)`
+	want := `$ /e/bin/rungvx run --mount /proj -e PATH=... img sh -c 'echo "hi"; ls '\''a b'\''' (+ 1 host driver files)`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
