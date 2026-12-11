@@ -151,7 +151,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.vp = viewport.New(1, 1)
-		m.vp.MouseWheelEnabled = true
 		m.refresh()
 		return m, nil
 	case lineMsg:
@@ -177,11 +176,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cur >= 0 {
 			m.refresh()
 		}
-		return m, cmd
-	case tea.MouseMsg:
-		var cmd tea.Cmd
-		m.vp, cmd = m.vp.Update(msg)
-		m.stick = m.vp.AtBottom()
 		return m, cmd
 	case tea.KeyMsg:
 		return m, m.key(msg)
