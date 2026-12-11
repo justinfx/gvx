@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# gvx-demo: short, self-contained demos of rungvx for colleagues.
+#
+#   gvx-demo run       start a sandbox, time it, show nothing stays running
+#   gvx-demo limits    --cpus and --memory without cgroup delegation
+#   gvx-demo gpu       NVIDIA GPU inside the sandbox, matmul vs the host
+#   gvx-demo project   your user, groups and link-farm trees inside the sandbox
+#   gvx-demo all       everything above
+#
+# Each demo prints the rungvx command it runs, so it can be copied.
+#
+# Settings come from eval/site.env (git-ignored), or the environment:
+#   IMAGE          image for the sandboxes (required)
+#   MOUNT_ROOTS    network trees bound read only (project, gpu)
+#   LINKFARM_DIR   a directory of absolute symlinks (project)
+#   GROUP_DIR      a setgid group directory you can write to (project, optional)
+#   SAFE_TMP, NO_WRITE_PREFIX  scratch rules, as for the eval phases
+#   GVX, GVX_GPU   rungvx binaries (default bin/rungvx, bin/rungvx-ext)
+#   ABI_VERSION    force an nvproxy driver ABI (default: the host driver)
+#   COMPARE_DOCKER 1 to also run the Docker side when docker is on PATH (default 1)
+#
+# Writes only under a fresh directory below the realpath of SAFE_TMP (and one
+# file below GROUP_DIR), removed at exit.
+
+set -u
+
+DEMO_DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+EVAL_DIR=$(cd "$DEMO_DIR/.." && pwd)
+if [ -f "$EVAL_DIR/site.env" ]; then
+  set -a
+  . "$EVAL_DIR/site.env"
+  set +a
+fi
+GVX=${GVX:-$EVAL_DIR/bin/rungvx}
+GVX_GPU=${GVX_GPU:-$EVAL_DIR/bin/rungvx-ext}
+COMPARE_DOCKER=${COMPARE_DOCKER:-1}
+ABI_VERSION=${ABI_VERSION:-}
+
+B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'
+[ -t 1 ] || { B=; D=; N=; }
+
+die() { echo "gvx-demo: $*" >&2; exit 1; }
+title() { printf '\n%s== %s ==%s\n' "$B" "$*" "$N"; }
+say() { printf '%s\n' "$*"; }
+# show prints a command as it would be typed, then runs it.
+show() {
+  printf '%s$' "$D"; printf ' %q' "$@"; printf '%s\n' "$N"
+  "$@" </dev/null
+}
+now_ms() { date +%s%3N; }
+have_docker() { [ "$COMPARE_DOCKER" = 1 ] && command -v docker >/dev/null && docker info >/dev/null 2>&1; }
+
+need() {
+  local v
+  for v in "$@"; do
+    [ -n "${!v:-}" ] || die "set $v in $EVAL_DIR/site.env or the environment"
+  done
+}
+
+WD=
+scratch() {
+  [ -n "$WD" ] && return 0
+  need SAFE_TMP NO_WRITE_PREFIX
+  local real
+  real=$(realpath -e "$SAFE_TMP") || die "$SAFE_TMP missing"
+  case "$real" in "$NO_WRITE_PREFIX"/*) die "SAFE_TMP resolves inside $NO_WRITE_PREFIX" ;; esac
+  WD="$real/gvx-demo-$(hostname -s)-$$"
+  mkdir "$WD" || exit 1
+}
+GROUP_FILE=
+cleanup() {
+  [ -n "$WD" ] && rm -rf -- "$WD"
+  [ -n "$GROUP_FILE" ] && rm -f -- "$GROUP_FILE"
+}
+trap cleanup EXIT
+
+demo_run() {
+  need IMAGE
+  title "Start a sandbox"
+  say "No daemon, no root. The image is pulled on first use, then cached."
+  show "$GVX" run -net=none "$IMAGE" sh -c 'echo "hello from $(uname -sr), pid $$, user $(id -un)"'
+
+  title "Startup time (5 runs each)"
+  local i s t=() d=()
+  for i in 1 2 3 4 5; do
+    s=$(now_ms); "$GVX" run -net=none "$IMAGE" true </dev/null >/dev/null 2>&1; t+=($(( $(now_ms) - s )))
+  done
+  say "gvx:    ${t[*]} ms"
+  if have_docker; then
+    for i in 1 2 3 4 5; do
+      s=$(now_ms); docker run --rm --pull=never --network none "$IMAGE" true </dev/null >/dev/null 2>&1; d+=($(( $(now_ms) - s )))
+    done
+    say "docker: ${d[*]} ms"
+  fi
+
+  title "Nothing left running afterwards"
+  show sh -c "pgrep -u $(id -u) -fa 'rungvx|runsc' | grep -v pgrep || echo 'no gvx processes'"
+}
+
+demo_limits() {
+  need IMAGE
+  title "CPU and memory limits, no cgroup delegation needed"
+  show "$GVX" run -net=none --cpus=2 --memory=512m "$IMAGE" sh -c 'echo "cpus: $(nproc)"; grep MemTotal /proc/meminfo'
+  say ""
+  say "Allocating 1 GiB inside a 512 MiB sandbox:"
+  show "$GVX" run -net=none --memory=512m "$IMAGE" sh -c 'head -c 1G /dev/zero | tail >/dev/null && echo "allocated (limit not enforced)" || echo "stopped at the limit (exit $?)"'
+}
+
+# gpu_mounts fills V with the host driver's user-space files.
+gpu_mounts() {
+  V=()
+  local lib p
+  V+=(-v "$(realpath -e "$(command -v nvidia-smi)"):/usr/bin/nvidia-smi:ro")
+  for lib in libcuda.so.1 libnvidia-ml.so.1 libnvidia-ptxjitcompiler.so.1 libnvidia-nvvm.so.4; do
+    p=$(ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ {print $NF; exit}')
+    [ -n "$p" ] && V+=(-v "$(realpath -e "$p"):/usr/lib/x86_64-linux-gnu/$lib:ro")
+  done
+}
+
+# host_env fills ENVM with --user=host, read-only binds of MOUNT_ROOTS (plus
+# any extra directory given) with symlinks=host, and the caller's environment.
+host_env() {
+  local t d extra=("$@") tops=()
+  read -r -a tops <<<"${MOUNT_ROOTS:-}"
+  for d in "${extra[@]}"; do
+    for t in "${tops[@]}"; do case "$d/" in "$t"/*) continue 2 ;; esac; done
+    tops+=("$d")
+  done
+  ENVM=(--user=host)
+  for t in "${tops[@]}"; do ENVM+=(--mount "type=bind,src=$t,dst=$t,readonly,symlinks=host"); done
+  for v in PATH LD_LIBRARY_PATH PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX; do
+    [ -n "${!v:-}" ] && ENVM+=(-e "$v=${!v}")
+  done
+  ENVM+=(-e HOME=/tmp -e "USER=$(id -un)")
+}
+
+GPU_PY='
+import time, torch
+n = torch.cuda.device_count()
+for i in range(n):
+    p = torch.cuda.get_device_properties(i)
+    print(f"  gpu{i}: {p.name}, {p.total_memory / 2**30:.0f} GiB")
+a = torch.randn(8192, 8192, device="cuda", dtype=torch.float16)
+b = torch.randn(8192, 8192, device="cuda", dtype=torch.float16)
+for _ in range(3):
+    a @ b
+torch.cuda.synchronize()
+t, k = time.perf_counter(), 20
+for _ in range(k):
+    a @ b
+torch.cuda.synchronize()
+s = time.perf_counter() - t
+print(f"  fp16 matmul: {2 * 8192**3 * k / s / 1e12:.1f} TFLOPS")
+'
+
+demo_gpu() {
+  need IMAGE
+  command -v nvidia-smi >/dev/null || die "no nvidia-smi: run gpu on a GPU host"
+  [ -x "$GVX_GPU" ] || die "$GVX_GPU missing (eval/build.sh builds it)"
+  python3 -c 'import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2>/dev/null ||
+    die "python3 here has no torch with CUDA: set up a torch environment first"
+  export GVX_GPU_ALLOW_LANDLOCK_V4=${GVX_GPU_ALLOW_LANDLOCK_V4:-1}
+  scratch
+  printf '%s' "$GPU_PY" >"$WD/gpu.py"
+  local py prefix torchdir abi=()
+  py=$(command -v python3)
+  read -r prefix torchdir < <(python3 -c 'import sys,os,torch; print(os.path.realpath(sys.prefix), os.path.realpath(os.path.dirname(os.path.dirname(torch.__file__))))')
+  gpu_mounts
+  host_env "$prefix" "$torchdir" "$(dirname "$py")"
+  [ -n "$ABI_VERSION" ] && abi=(--gpu-driver-version="$ABI_VERSION")
+
+  title "GPU on the host"
+  say "driver $(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
+  python3 "$WD/gpu.py"
+
+  title "The same GPU inside gvx"
+  say "Your python and torch from the network tree, the GPU through nvproxy:"
+  show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" -v "$WD/gpu.py:/opt/gpu.py:ro" "$IMAGE" "$py" /opt/gpu.py 2>&1 |
+    grep -v '^gvx: warning: extension host devices'
+
+  title "But your home directory is not there"
+  show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" "$IMAGE" sh -c "ls -d $HOME/.ssh 2>&1 || true" 2>&1 |
+    grep -v '^gvx: warning: extension host devices'
+}
+
+demo_project() {
+  need IMAGE LINKFARM_DIR
+  host_env "$LINKFARM_DIR"
+  local link
+  link=$(find "$LINKFARM_DIR" -maxdepth 1 -type l -lname '/*' -print -quit 2>/dev/null)
+  [ -n "$link" ] || die "no absolute symlink directly in $LINKFARM_DIR"
+
+  title "Your own user and groups inside the sandbox"
+  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c 'id -un; echo "groups: $(id -G | wc -w)"'
+
+  title "A link farm, as it is on the host"
+  say "Absolute symlinks are shown as they are and resolve (automounts included):"
+  show "$GVX" run -net=none "${ENVM[@]}" "$IMAGE" sh -c "ls -l '$LINKFARM_DIR' | head -6; echo; echo '$link ->' \$(readlink '$link'); ls '$link/' | head -5"
+
+  if [ -n "${GROUP_DIR:-}" ]; then
+    scratch
+    local gd gname
+    gd=$(realpath -e "$GROUP_DIR") || die "$GROUP_DIR missing"
+    case "$gd" in "$NO_WRITE_PREFIX"/*) die "GROUP_DIR resolves inside $NO_WRITE_PREFIX" ;; esac
+    gname=$(stat -c %G "$gd")
+    GROUP_FILE="$gd/gvx-demo-$(hostname -s)-$$.txt"
+    title "Write into a group directory, then look from the host"
+    show "$GVX" run -net=none "${ENVM[@]}" --umask host --mount "type=bind,src=$gd,dst=$gd,perms=host,symlinks=host" "$IMAGE" \
+      sh -c "echo written in gvx >'$GROUP_FILE' && echo ok"
+    say "On the host (group should be $gname, from the setgid directory):"
+    show stat -c '%A %U:%G %n' "$GROUP_FILE"
+  fi
+
+  if have_docker; then
+    title "The same link farm in rootless Docker, for comparison"
+    show docker run --rm --pull=never --network none -v "$LINKFARM_DIR:$LINKFARM_DIR:ro" "$IMAGE" \
+      sh -c "id; ls -l '$LINKFARM_DIR' | head -4; ls '$link/' 2>&1 | head -3" 2>&1
+  fi
+}
+
+case "${1:-help}" in
+  run) [ -x "$GVX" ] || die "$GVX missing (eval/build.sh builds it)"; demo_run ;;
+  limits) [ -x "$GVX" ] || die "$GVX missing"; demo_limits ;;
+  gpu) demo_gpu ;;
+  project) [ -x "$GVX" ] || die "$GVX missing"; demo_project ;;
+  all)
+    [ -x "$GVX" ] || die "$GVX missing"
+    demo_run; demo_limits; demo_project
+    command -v nvidia-smi >/dev/null && demo_gpu || say "(skipping gpu: no nvidia-smi on this host)"
+    ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
