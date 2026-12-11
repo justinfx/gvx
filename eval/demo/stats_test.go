@@ -1,0 +1,70 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMedian(t *testing.T) {
+	for _, c := range []struct {
+		in   []float64
+		want float64
+	}{
+		{nil, 0},
+		{[]float64{3}, 3},
+		{[]float64{34, 31, 34, 33, 34}, 34},
+		{[]float64{86.4, 87.1, 82.3, 85.0}, 85.7},
+	} {
+		if got := median(c.in); got < c.want-1e-9 || got > c.want+1e-9 {
+			t.Errorf("median(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestGPUVerdict(t *testing.T) {
+	same := gpuVerdict([]float64{86.4, 87.1, 82.3, 85.0}, []float64{87.2, 86.0, 84.9, 85.5})
+	if !strings.Contains(same, "same speed") {
+		t.Errorf("noise-sized gap: %q", same)
+	}
+	slow := gpuVerdict([]float64{86, 87, 86, 86}, []float64{70, 71, 70, 70})
+	if !strings.Contains(slow, "81% of the host") {
+		t.Errorf("real gap: %q", slow)
+	}
+}
+
+func TestParseTFLOPS(t *testing.T) {
+	v, ok := parseTFLOPS("  gpu0: X\n  fp16 matmul: 87.2 TFLOPS\n")
+	if !ok || v != 87.2 {
+		t.Fatalf("got %v %v", v, ok)
+	}
+	if _, ok := parseTFLOPS("error"); ok {
+		t.Fatal("parsed nothing as a number")
+	}
+}
+
+func TestStartupVerdict(t *testing.T) {
+	g := []time.Duration{33 * time.Millisecond, 34 * time.Millisecond, 33 * time.Millisecond}
+	d := []time.Duration{451 * time.Millisecond, 470 * time.Millisecond, 443 * time.Millisecond}
+	if s := startupVerdict(g, d); !strings.Contains(s, "33 ms") || !strings.Contains(s, "451 ms") || !strings.Contains(s, "14x") {
+		t.Errorf("got %q", s)
+	}
+}
+
+func TestDisplayCommand(t *testing.T) {
+	got := displayCommand([]string{"/e/bin/rungvx", "run", "--mount", "type=bind,src=/proj,dst=/proj,readonly", "-e", "PATH=/a:/b",
+		"-v", "/usr/lib/x/libcuda.so:/usr/lib/libcuda.so.1:ro", "img", "sh", "-c", `echo "hi"; ls 'a b'`}, "/e")
+	want := `$ rungvx run --mount /proj -e PATH=... img sh -c 'echo "hi"; ls '\''a b'\''' (+ 1 host driver files)`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestCheckWritable(t *testing.T) {
+	if checkWritable("/projects/x", "/projects") == nil || checkWritable("/projects", "/projects") == nil {
+		t.Error("allowed a path inside the prefix")
+	}
+	if checkWritable("/projectsx/a", "/projects") != nil {
+		t.Error("refused a sibling of the prefix")
+	}
+}

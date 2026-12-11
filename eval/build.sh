@@ -21,6 +21,8 @@ mkdir -p "$EVAL_DIR/bin"
 ( cd "$ROOT" && time go build -o "$EVAL_DIR/bin/rungvx" ./cmd/rungvx )
 # bin/rungvx-gpu adds the nvproxy build tag for --gpus (phase8).
 ( cd "$ROOT" && go build -tags nvproxy -o "$EVAL_DIR/bin/rungvx-gpu" ./cmd/rungvx )
+# bin/gvx-demo: the demo TUI (eval/demo, its own module).
+( cd "$EVAL_DIR/demo" && go build -buildvcs=false -o "$EVAL_DIR/bin/gvx-demo" . )
 
 # The wrapper finds rungvx next to itself, so the tree still works when
 # another host mounts it at a different path.
