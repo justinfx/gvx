@@ -384,7 +384,7 @@ func (m *model) report() string {
 		}
 		fmt.Fprintf(&b, "%2d %s  %s: %s\n", i+1, mark, s.Title, st.result.Text)
 		for _, l := range st.lines {
-			if strings.HasPrefix(l.text, "  round ") {
+			if strings.HasPrefix(l.text, "  round ") || strings.HasPrefix(l.text, "  host: ") || strings.HasPrefix(l.text, "  gvx:  ") {
 				b.WriteString("          " + strings.TrimSpace(l.text) + "\n")
 			}
 		}
