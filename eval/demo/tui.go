@@ -36,7 +36,7 @@ var (
 var groupNames = map[string]string{
 	"run":     "Start and startup",
 	"limits":  "Limits",
-	"project": "You on project trees",
+	"project": "You on the project tree",
 	"gpu":     "GPU",
 }
 
@@ -246,7 +246,11 @@ func (m *model) sidebar(height int) string {
 			group = s.Group
 			b.WriteString("\n" + stGroup.Render(strings.ToUpper(groupNames[group])) + "\n")
 		}
-		label := fmt.Sprintf("%2d %s", i+1, s.Title)
+		name := s.Short
+		if name == "" {
+			name = s.Title
+		}
+		label := fmt.Sprintf("%2d %s", i+1, name)
 		if lipgloss.Width(label) > inner-2 {
 			label = label[:inner-3] + "…"
 		}

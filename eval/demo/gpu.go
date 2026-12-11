@@ -148,7 +148,7 @@ func gpuSteps(e *Env) []*Step {
 	}
 	return []*Step{
 		{
-			Group: "gpu", Title: "GPU: a baseline on the host",
+			Group: "gpu", Title: "GPU: a baseline on the host", Short: "Host baseline",
 			What: "a large half-precision matrix multiply with PyTorch, run directly on the host first, to get a number to compare against.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				if err := g.setup(e); err != nil {
@@ -168,7 +168,7 @@ func gpuSteps(e *Env) []*Step {
 			},
 		},
 		{
-			Group: "gpu", Title: "GPU: the same work inside gvx",
+			Group: "gpu", Title: "GPU: the same work inside gvx", Short: "Same work in gvx",
 			What: "the same script, with your own python and torch from the network tree, inside the sandbox. The GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device. GPU speed moves a few percent between runs, so 3 more rounds alternate host and gvx and the result compares medians.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				if err := g.setup(e); err != nil {
@@ -209,7 +209,7 @@ func gpuSteps(e *Env) []*Step {
 			},
 		},
 		{
-			Group: "gpu", Title: "GPU: still a sandbox",
+			Group: "gpu", Title: "GPU: still a sandbox", Short: "Still a sandbox",
 			What: "the GPU sandbox only sees what was mounted into it. Your home directory, with its SSH keys and tokens, is not there.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				if err := g.setup(e); err != nil {
