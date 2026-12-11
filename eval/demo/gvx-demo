@@ -213,7 +213,7 @@ demo_gpu() {
   host_env "$prefix" "$torchdir" "$(dirname "$py")"
   [ -n "$ABI_VERSION" ] && abi=(--gpu-driver-version="$ABI_VERSION")
 
-  title "8. GPU: the baseline on the host"
+  title "8. GPU: a baseline on the host"
   what "a large half-precision matrix multiply with PyTorch, run directly on the host first, to get a number to compare against."
   say "driver $(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
   out=$(python3 "$WD/gpu.py" 2>&1); say "$out"
@@ -224,10 +224,33 @@ demo_gpu() {
   out=$(show "$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" -v "$WD/gpu.py:/opt/gpu.py:ro" "$IMAGE" "$py" /opt/gpu.py 2>&1 |
     grep -v '^gvx: warning: extension host devices'); say "$out"
   gvxt=$(printf '%s\n' "$out" | sed -n 's/.*matmul: \([0-9.]*\) TFLOPS.*/\1/p')
-  if [ -n "$hostt" ] && [ -n "$gvxt" ]; then
-    result "the GPU ran at $gvxt TFLOPS in gvx vs $hostt on the host ($(awk -v a="$gvxt" -v b="$hostt" 'BEGIN { printf "%.0f", 100 * a / b }')% of the host)."
-  else
+  if [ -z "$hostt" ] || [ -z "$gvxt" ]; then
     note "the GPU run in gvx did not finish (see the error above)."
+  else
+    say ""
+    say "GPU speed moves a few percent from run to run (clocks, temperature), so"
+    say "3 more rounds, host and gvx alternating:"
+    local i h g hs=("$hostt") gs=("$gvxt")
+    for i in 1 2 3; do
+      h=$(python3 "$WD/gpu.py" 2>&1 | sed -n 's/.*matmul: \([0-9.]*\) TFLOPS.*/\1/p')
+      g=$("$GVX_GPU" run --gpus=all "${abi[@]}" "${ENVM[@]}" "${V[@]}" -v "$WD/gpu.py:/opt/gpu.py:ro" "$IMAGE" "$py" /opt/gpu.py </dev/null 2>&1 |
+        sed -n 's/.*matmul: \([0-9.]*\) TFLOPS.*/\1/p')
+      say "  round $i: host ${h:-?}, gvx ${g:-?} TFLOPS"
+      [ -n "$h" ] && hs+=("$h"); [ -n "$g" ] && gs+=("$g")
+    done
+    result "$(printf '%s\n' "${hs[*]}" "${gs[*]}" | awk '
+      function med(s,   a, n, i, j, t) { n = split(s, a, " "); for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+        return n % 2 ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2 }
+      function spread(s,   a, n, i, lo, hi) { n = split(s, a, " "); lo = hi = a[1]; for (i = 2; i <= n; i++) { if (a[i] < lo) lo = a[i]; if (a[i] > hi) hi = a[i] }
+        return 100 * (hi - lo) / med(s) }
+      NR == 1 { H = $0 } NR == 2 { G = $0 }
+      END {
+        h = med(H); g = med(G); d = 100 * (g - h) / h; n = spread(H); ad = d < 0 ? -d : d
+        if (ad <= n)
+          printf "the GPU runs at the same speed in gvx as on the host: median %.1f vs %.1f TFLOPS, a %.1f%% difference, inside the host'"'"'s own run-to-run spread of %.1f%%.", g, h, d, n
+        else
+          printf "the GPU ran at %.0f%% of the host in gvx: median %.1f vs %.1f TFLOPS (host run-to-run spread %.1f%%).", 100 * g / h, g, h, n
+      }')"
   fi
 
   title "10. GPU: still a sandbox"
