@@ -11,6 +11,16 @@
 # A wall-clock time of the whole Python run is also recorded (py_wall), to
 # compare with the demo's number.
 #
+# Then diagnostics for the register loop (reg), which should not be slower
+# in a sandbox at all, one cause per variant:
+#   reg_plain      as above, plus the CPU time of the whole process tree
+#                  (cpu=user+sys s) and the fastest core's MHz mid-run
+#   reg_nopreempt  GODEBUG=asyncpreemptoff=1: no Go preemption signals
+#   reg_pinned     taskset to two CPUs on different physical cores, so no
+#                  sandbox thread shares the loop's core through SMT
+# cpu well above the wall time means sandbox threads were busy alongside the
+# loop; a lower MHz in the sandbox means the clock, not the code, differs.
+#
 # Writes only in a fresh directory under SAFE_TMP, mounted read only into the
 # sandbox at the same path, and removed on exit.
 #
@@ -50,6 +60,10 @@ func ms(t time.Time) int64 { return time.Since(t).Milliseconds() }
 func main() {
 	tag := os.Args[1]
 	out := func(k string, t int64, extra string) { fmt.Printf("R\t%s\t%s\t%d\t%s\n", tag, k, t, extra) }
+	only := ""
+	if len(os.Args) > 2 {
+		only = os.Args[2]
+	}
 
 	t := time.Now()
 	x := uint64(88172645463325252)
@@ -59,6 +73,10 @@ func main() {
 		x ^= x << 17
 	}
 	sink += x
+	if only != "" {
+		out(only, ms(t), "n=2e9")
+		return
+	}
 	out("reg", ms(t), "n=2e9")
 
 	const n = 64 << 20 // 64Mi uint64 = 512 MiB
@@ -111,12 +129,16 @@ echo "host: $(nproc) cpus, thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled
 PY=/usr/bin/python3
 
 # run_in <runtime> <cmd...>: host runs directly; systrap and kvm run in gvx
-# with the work directory mounted read only at the same path.
+# with the work directory mounted read only at the same path. PRE (an array)
+# prefixes the whole command, for taskset; GENV adds one environment entry.
+PRE=()
+GENV=
 run_in() {
   local rt=$1; shift
   case "$rt" in
-    host) "$@" </dev/null ;;
-    *) "$RUNGVX" run --backend="$rt" -net=none -v "$WD:$WD:ro" "$IMAGE" "$@" </dev/null ;;
+    host) if [ -n "$GENV" ]; then "${PRE[@]}" env "$GENV" "$@" </dev/null; else "${PRE[@]}" "$@" </dev/null; fi ;;
+    *) local e=(); [ -n "$GENV" ] && e=(-e "$GENV")
+       "${PRE[@]}" "$RUNGVX" run --backend="$rt" -net=none "${e[@]}" -v "$WD:$WD:ro" "$IMAGE" "$@" </dev/null ;;
   esac
 }
 
@@ -138,3 +160,48 @@ awk -F'\t' '$1=="R"{v[$3","$2]=v[$3","$2]" "$4; k[$3]=1}
     split("reg seq rand fault py py_wall",o," ");
     for(i=1;i<=6;i++){x=o[i]; h=med(v[x",host"]); s=med(v[x",systrap"]); q=med(v[x",kvm"]);
       printf "%-8s %8d %8d %8d %7.2f %7.2f\n", x, h, s, q, (h?s/h:0), (h?q/h:0)}}' "$WD/results.tsv"
+
+# Two CPUs on different physical cores, neither sharing a core with the other.
+pick_cpus() {
+  local a=2 c sib
+  sib=$(cat /sys/devices/system/cpu/cpu$a/topology/thread_siblings_list 2>/dev/null)
+  for c in $(seq 3 $(( $(nproc) - 1 ))); do
+    case ",$(echo "$sib" | tr '-' ',')," in *",$c,"*) continue ;; esac
+    if [ "$(cat /sys/devices/system/cpu/cpu$c/topology/core_id)" != "$(cat /sys/devices/system/cpu/cpu$a/topology/core_id)" ] ||
+       [ "$(cat /sys/devices/system/cpu/cpu$c/topology/physical_package_id)" != "$(cat /sys/devices/system/cpu/cpu$a/topology/physical_package_id)" ]; then
+      echo "$a,$c"; return
+    fi
+  done
+  echo "$a"
+}
+PIN=$(pick_cpus)
+printf '\n=== reg diagnostics (pinned set: cpus %s; siblings of cpu2: %s) ===\n' "$PIN" "$(cat /sys/devices/system/cpu/cpu2/topology/thread_siblings_list 2>/dev/null)"
+
+maxmhz() { awk -F: '/MHz/{if($2>m)m=$2} END{printf "%.0f", m}' /proc/cpuinfo; }
+
+# diag <variant> <runtime>: one reg run with CPU time and mid-run MHz.
+diag() {
+  local v=$1 rt=$2 tf mf line
+  tf=$WD/time.$$; mf=$WD/mhz.$$
+  ( sleep 1.5; maxmhz >"$mf" ) &
+  { TIMEFORMAT='%R %U %S'; time run_in "$rt" "$WD/cpuloop" "$rt" "$v" >"$WD/out.$$" 2>&1; } 2>"$tf"
+  wait
+  line=$(grep '^R' "$WD/out.$$")
+  read -r _ u s <"$tf"
+  printf '%s\tcpu=%.2f\tmhz=%s\n' "$line" "$(awk -v u="$u" -v s="$s" 'BEGIN{print u + s}')" "$(cat "$mf")"
+}
+
+for ((r = 1; r <= REPS; r++)); do
+  for rt in host systrap kvm; do
+    PRE=(); GENV=; diag reg_plain "$rt"
+    PRE=(); GENV=GODEBUG=asyncpreemptoff=1; diag reg_nopreempt "$rt"
+    PRE=(taskset -c "$PIN"); GENV=; diag reg_pinned "$rt"
+  done
+done | tee "$WD/diag.tsv"
+
+printf '\n=== reg diagnostics, medians (ms, cpu s, MHz) ===\n'
+awk -F'\t' '$1=="R"{k=$3","$2; v[k]=v[k]" "$4; sub("cpu=","",$6); c[k]=c[k]" "$6; sub("mhz=","",$7); m[k]=m[k]" "$7}
+  function med(s,   a,n,i,j,t){n=split(s,a," "); for(i=1;i<=n;i++)for(j=i+1;j<=n;j++)if(a[j]+0<a[i]+0){t=a[i];a[i]=a[j];a[j]=t}; return a[int((n+1)/2)]}
+  END{printf "%-14s %-8s %8s %7s %7s\n","variant","runtime","ms","cpu_s","mhz";
+    split("reg_plain reg_nopreempt reg_pinned",o," "); split("host systrap kvm",r," ");
+    for(i=1;i<=3;i++)for(j=1;j<=3;j++){k=o[i]","r[j]; printf "%-14s %-8s %8d %7.2f %7d\n", o[i], r[j], med(v[k]), med(c[k]), med(m[k])}}' "$WD/diag.tsv"

@@ -67,7 +67,7 @@ func perfSteps(e *Env) []*Step {
 	return []*Step{
 		{
 			Group: "perf", Title: "Performance: pure computation", Short: "Pure computation",
-			What: "a CPU-bound Python loop, timed on the host and in gvx on each backend, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it. On systrap the computation runs at full speed, and the small gap is a fixed cost per run (starting the sandbox and Python), so long jobs barely notice it.\n\nKVM has measured slower here, so for long CPU-bound jobs systrap is the better choice.",
+			What: "a CPU-bound Python loop, timed on the host and in gvx on each backend, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it. Even so, CPU-heavy work measured 1.0x to 1.5x the host in our tests, depending on the backend and the kind of work.\n\nFor this Python loop systrap is close to the host and KVM is slower. Compiled code has measured the other way round, so time your own job on both.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				code := "sum(i * i for i in range(30_000_000))"
 				t, okv := e.compareBackends(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
