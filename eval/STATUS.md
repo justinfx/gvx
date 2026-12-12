@@ -268,3 +268,4 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - import torch: host 2.17, systrap 6.49 (3.0x), KVM 4.28 s (2.0x).
 - GPU 8192 matmul: host 81.8, systrap 83.7, KVM 83.9 TFLOPS median; host spread 7.6%.
 - Demo text corrected: KVM no longer claimed equal on computation or much cheaper per program start; systrap named the choice for long CPU-bound jobs.
+- gfire-sigs/gvx#380 closed 2026-12-12 as done by #452 (comment with the retest summary). Remaining manual step, not filed: driver libraries and nvidia-smi are mounted by hand.
