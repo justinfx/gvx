@@ -129,7 +129,16 @@ func TestBackendVerdicts(t *testing.T) {
 	}
 	bt := bTimes{host: d(2000, 2000, 2000), gvx: map[string][]time.Duration{"systrap": d(5000, 5100, 5050), "kvm": d(3000, 3100, 3050)}}
 	v := backendVerdicts("import torch", bt, []string{"systrap", "kvm"})
-	if !strings.Contains(v, "import torch on systrap: host 2.00 s, gvx 5.05 s") || !strings.Contains(v, "import torch on kvm: host 2.00 s, gvx 3.05 s") {
+	if !strings.HasPrefix(v, "import torch:\n• systrap: host 2.00 s, gvx 5.05 s") || !strings.Contains(v, "\n• kvm: host 2.00 s, gvx 3.05 s") {
 		t.Errorf("got %q", v)
+	}
+}
+
+func TestBullets(t *testing.T) {
+	if got := bullets("Startup:", []string{"systrap: 30 ms."}); got != "Startup: systrap: 30 ms." {
+		t.Errorf("one item: %q", got)
+	}
+	if got := bullets("Startup:", []string{"systrap: 30 ms.", "kvm: 120 ms."}); got != "Startup:\n• systrap: 30 ms.\n• kvm: 120 ms." {
+		t.Errorf("two items: %q", got)
 	}
 }

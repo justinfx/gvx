@@ -133,7 +133,16 @@ func (e *Env) compareBackends(ctx context.Context, emit Emit, host, gvx []string
 func backendVerdicts(what string, t bTimes, bs []string) string {
 	var r []string
 	for _, b := range bs {
-		r = append(r, perfVerdict(what+" on "+b, t.host, t.gvx[b]))
+		r = append(r, perfVerdict(b, t.host, t.gvx[b]))
 	}
-	return strings.Join(r, " ")
+	return bullets(what+":", r)
+}
+
+// bullets puts one item per backend on its own line under lead, or keeps a
+// single item on the lead's line.
+func bullets(lead string, items []string) string {
+	if len(items) == 1 {
+		return lead + " " + items[0]
+	}
+	return lead + "\n• " + strings.Join(items, "\n• ")
 }

@@ -103,7 +103,7 @@ func perfSteps(e *Env) []*Step {
 					r = append(r, fmt.Sprintf("%s: host %s, gvx %s (median); without the %s sandbox startup, about %s extra per program started.",
 						b, fmtDur(medianDur(t.host)), fmtDur(medianDur(t.gvx[b])), fmtDur(medianDur(st)), fmtMicro(per)))
 				}
-				return ok("%d program starts. %s", n, strings.Join(r, " "))
+				return ok("%s", bullets(fmt.Sprintf("%d program starts:", n), r))
 			},
 		},
 		{

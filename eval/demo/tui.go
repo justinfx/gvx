@@ -418,7 +418,8 @@ func (m *model) report() string {
 		if !st.result.OK {
 			mark = "note"
 		}
-		fmt.Fprintf(&b, "%2d %s  %s: %s\n", i+1, mark, s.Title, st.result.Text)
+		text := strings.ReplaceAll(st.result.Text, "\n", "\n          ")
+		fmt.Fprintf(&b, "%2d %s  %s: %s\n", i+1, mark, s.Title, text)
 		for _, l := range st.lines {
 			if strings.HasPrefix(l.text, "  round ") || strings.HasPrefix(l.text, "  host: ") || strings.HasPrefix(l.text, "  gvx:  ") {
 				b.WriteString("          " + strings.TrimSpace(l.text) + "\n")

@@ -65,9 +65,9 @@ func gpuVerdict(host, gvx []float64) string {
 		ad = -ad
 	}
 	if ad <= n {
-		return fmt.Sprintf("the GPU runs at the same speed in gvx as on the host: median %.1f vs %.1f TFLOPS, a %.1f%% difference, inside the host's own run-to-run spread of %.1f%%.", g, h, d, n)
+		return fmt.Sprintf("the same speed as the host: median %.1f vs %.1f TFLOPS, a %.1f%% difference, inside the host's own run-to-run spread of %.1f%%.", g, h, d, n)
 	}
-	return fmt.Sprintf("the GPU ran at %.0f%% of the host in gvx: median %.1f vs %.1f TFLOPS (host run-to-run spread %.1f%%).", 100*g/h, g, h, n)
+	return fmt.Sprintf("%.0f%% of the host: median %.1f vs %.1f TFLOPS (host run-to-run spread %.1f%%).", 100*g/h, g, h, n)
 }
 
 // startupVerdict compares startup times.

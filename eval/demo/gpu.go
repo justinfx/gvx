@@ -227,15 +227,15 @@ func gpuSteps(e *Env) []*Step {
 				var r []string
 				for _, b := range bs {
 					if len(gs[b]) == 0 {
-						r = append(r, "on "+b+", no run finished.")
+						r = append(r, b+": no run finished.")
 						continue
 					}
-					r = append(r, "On "+b+", "+gpuVerdict(hs, gs[b]))
+					r = append(r, b+": "+gpuVerdict(hs, gs[b]))
 				}
 				if len(failed) > 0 {
-					return note("%s did not finish (the reason is above). %s", capFirst(strings.Join(failed, ", ")), strings.Join(r, " "))
+					return note("%s", bullets(capFirst(strings.Join(failed, ", "))+" did not finish (the reason is above).", r))
 				}
-				return ok("%s", strings.Join(r, " "))
+				return ok("%s", bullets("GPU speed in gvx:", r))
 			},
 		},
 		{

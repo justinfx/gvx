@@ -109,7 +109,7 @@ func allSteps(e *Env) []*Step {
 				for _, b := range e.backends() {
 					r = append(r, b+": "+startupVerdict(g[b], d))
 				}
-				return ok("%s", strings.Join(r, " "))
+				return ok("%s", bullets("Startup:", r))
 			},
 		},
 		{
