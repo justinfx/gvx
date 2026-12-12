@@ -269,3 +269,4 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - GPU 8192 matmul: host 81.8, systrap 83.7, KVM 83.9 TFLOPS median; host spread 7.6%.
 - Demo text corrected: KVM no longer claimed equal on computation or much cheaper per program start; systrap named the choice for long CPU-bound jobs.
 - gfire-sigs/gvx#380 closed 2026-12-12 as done by #452 (comment with the retest summary). Remaining manual step, not filed: driver libraries and nvidia-smi are mounted by hand.
+- Claims check plan (2026-12-12): file scanning and builds per backend with `RUNTIMES="host gvx-patched-systrap gvx-patched-kvm" eval/phase5-nfs-perf.sh`; KVM CPU cost with the new `eval/phase12-cpu.sh` (in-process register, sequential, random-access, page-fault and Python kernels on host, systrap, KVM). Mouse selection and `COMPARE_DOCKER=0` verified by hand. Still untested: systrap in a VM, default NAT reachability, the demo on a render node.
