@@ -152,7 +152,7 @@ while read -r n cp port; do
     ( t0=$(now); seen=
     while :; do
       code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/actuator/health" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
-      [ "$code" = 0 ] || [ "$code" = 404 ] && code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
+      [ "$code" = 200 ] || code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
       if [ "$code" = 200 ]; then step "ready_$n:${cp%/*}" 0 $(($(now)-s)) "HTTP 200"; break; fi
       [ "$code" != 0 ] && seen=1
       # A port that never answered HTTP at all after 60 s does not speak it.
