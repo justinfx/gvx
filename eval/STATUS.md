@@ -246,3 +246,9 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Correction (measured): rootless Docker writes to a group directory through the user's supplementary groups (file landed as user:group). Earlier wording that Docker has none of your groups was wrong. What does differ: root inside the container and unmapped owners shown as 65534.
 - Finding (measured): `ls -l` `total` for a project tree directory is 51 in gvx vs 40 on the host, so some entries report different `st_blocks`. Entries, owners, modes and link targets match. Which entries (symlinks or directories) is not checked (inference). Low impact; look at it with `stat -c '%b %n'` on both sides.
 - Next: run `stat -c '%b %F %n'` over the same directory on the host and in gvx to pin the `st_blocks` difference; after #452 merges, post the demo link for colleagues.
+
+## GPU extension merged (2026-12-12)
+
+- gfire-sigs/gvx#452 merged as `8bd99ed7`, with the maintainer's `af69ede0` on top (source): no stat or open on covered `/dev` paths under active lockdown and the device open guarded by the lockdown lock (SIGSYS); symlinks rejected in host device paths and device mounts; seccomp `openat` narrowed to `O_NOFOLLOW` without create, truncate or tmpfile; extensions attach before `/proc`, so `/proc/driver/nvidia/params` exists in the guest; atomic `HostDevDirFD`; cached host probes; `--gpu-caps` and `--gpu-driver-version` validated up front; minor-name leading-zero fix. Flags and `GVX_GPU_ALLOW_LANDLOCK_V4` unchanged.
+- `gpu-ext` on the fork fast-forwarded to `8bd99ed7`; `bin/rungvx-ext` now builds the merged code.
+- Next: on the test host and a render node, rerun phase8, phase9, phase10 and the demo GPU section against `8bd99ed7`. Watch for the new symlink rejection on `/dev/nvidia*` or driver file mounts (inference: the most likely change to matter). Still open: gvisor/gvisor#18329 for 570.211.01.
