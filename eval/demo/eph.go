@@ -114,7 +114,8 @@ func idItems(r ephRun, hostGroups int, tool, dst string) []string {
 	if r.ids.ok {
 		g := fmt.Sprintf("%d of your %d groups, with real ids", r.ids.groups, hostGroups)
 		if r.ids.nobody > 0 {
-			g = fmt.Sprintf("%d of your %d groups, %d of them shown as nobody (65534)", r.ids.groups, hostGroups, r.ids.nobody)
+			// Unmapped groups all become 65534, which id -G lists once.
+			g = fmt.Sprintf("%d of your %d groups keep their ids; the other %d show as nobody (65534)", r.ids.groups-r.ids.nobody, hostGroups, hostGroups-(r.ids.groups-r.ids.nobody))
 		}
 		items = append(items, g)
 		if r.ids.fileGid == strconv.Itoa(r.ids.primary) {
@@ -249,7 +250,7 @@ func ephCurrentStep(e *Env) *Step {
 				items = append(items, "the working directory file reached the host")
 			}
 			items = append(items, idItems(run, len(groups()), tool, dst)...)
-			return ok("%s", bullets("Current launcher:", items))
+			return ok("%s", bullets("Setuid helper, host view prepared before every start:", items))
 		},
 	}
 }
@@ -330,7 +331,7 @@ func ephGvxStep(e *Env) *Step {
 			if cur != nil {
 				cmp := fmt.Sprintf("current launcher: %s, and %d entries in an empty project directory", fmtDur(cur.took), cur.entries)
 				if cur.ids.ok && run.ids.ok && cur.ids.nobody != run.ids.nobody {
-					cmp += fmt.Sprintf("; %d groups shown as nobody there, %d here", cur.ids.nobody, run.ids.nobody)
+					cmp += fmt.Sprintf("; %d of your groups lost their ids there, none here", len(groups())-(cur.ids.groups-cur.ids.nobody))
 				}
 				items = append(items, cmp)
 			} else {

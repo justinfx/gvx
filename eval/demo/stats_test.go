@@ -192,13 +192,13 @@ func TestWithCache(t *testing.T) {
 }
 
 func TestParseIDsAndShim(t *testing.T) {
-	out := "demo: groups: 298, shown as 65534: 4, new file group 1032 (primary 1032)\ndemo: wtX resolves to /vol/bin/wtX\n"
+	out := "demo: groups: 295, shown as 65534: 1, new file group 1032 (primary 1032)\ndemo: wtX resolves to /vol/bin/wtX\n"
 	r := ephRun{ids: parseIDs(out), shim: parseShim(out, "wtX")}
-	if !r.ids.ok || r.ids.groups != 298 || r.ids.nobody != 4 || r.ids.fileGid != "1032" || r.ids.primary != 1032 {
+	if !r.ids.ok || r.ids.groups != 295 || r.ids.nobody != 1 || r.ids.fileGid != "1032" || r.ids.primary != 1032 {
 		t.Fatalf("parseIDs = %+v", r.ids)
 	}
 	got := strings.Join(idItems(r, 298, "wtX", "/vol/bin"), " | ")
-	want := "298 of your 298 groups, 4 of them shown as nobody (65534) | new files get your primary group (1032) | wtX resolves to the shim (/vol/bin/wtX)"
+	want := "294 of your 298 groups keep their ids; the other 4 show as nobody (65534) | new files get your primary group (1032) | wtX resolves to the shim (/vol/bin/wtX)"
 	if got != want {
 		t.Fatalf("idItems =\n%s\nwant\n%s", got, want)
 	}
