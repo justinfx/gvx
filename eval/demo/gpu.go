@@ -188,24 +188,36 @@ func gpuSteps(e *Env) []*Step {
 				emit(KindSay, "")
 				emit(KindSay, fmt.Sprintf("3 more rounds, alternating the host and gvx on %s:", strings.Join(bs, " and ")))
 				quiet := func(LineKind, string) {}
+				var failed []string
+				names := append([]string{"host"}, bs...)
 				for i := 1; i <= 3; i++ {
-					ho, _ := e.Run(ctx, quiet, false, g.py, g.script)
-					h, okh := parseTFLOPS(ho)
-					parts := []string{"host " + fmtOpt(h, okh)}
-					if okh {
-						hs = append(hs, h)
-					}
-					for _, b := range bs {
-						out, _ := e.Run(ctx, quiet, false, withBackend(inGVX(g.py, "/opt/gpu.py"), b)...)
-						v, okg := parseTFLOPS(out)
-						parts = append(parts, b+" "+fmtOpt(v, okg))
-						if okg {
-							gs[b] = append(gs[b], v)
+					var parts, why []string
+					for j, name := range names {
+						emit(KindStatus, fmt.Sprintf("  round %d of 3: %s%s running (%d of %d)...", i, strings.Join(append(append([]string{}, parts...), ""), ", "), name, j+1, len(names)))
+						var out string
+						if name == "host" {
+							out, _ = e.Run(ctx, quiet, false, g.py, g.script)
+						} else {
+							out, _ = e.Run(ctx, quiet, false, withBackend(inGVX(g.py, "/opt/gpu.py"), name)...)
+						}
+						if ctx.Err() != nil {
+							return note("stopped.")
+						}
+						v, okv := parseTFLOPS(out)
+						parts = append(parts, name+" "+fmtOpt(v, okv))
+						switch {
+						case !okv:
+							why = append(why, fmt.Sprintf("    %s did not finish: %s", name, lastLine(out)))
+							failed = append(failed, fmt.Sprintf("%s in round %d", name, i))
+						case name == "host":
+							hs = append(hs, v)
+						default:
+							gs[name] = append(gs[name], v)
 						}
 					}
 					emit(KindOut, fmt.Sprintf("  round %d: %s TFLOPS", i, strings.Join(parts, ", ")))
-					if ctx.Err() != nil {
-						return note("stopped.")
+					for _, w := range why {
+						emit(KindOut, w)
 					}
 				}
 				e.kvmMissing(emit)
@@ -219,6 +231,9 @@ func gpuSteps(e *Env) []*Step {
 						continue
 					}
 					r = append(r, "On "+b+", "+gpuVerdict(hs, gs[b]))
+				}
+				if len(failed) > 0 {
+					return note("%s did not finish (the reason is above). %s", capFirst(strings.Join(failed, ", ")), strings.Join(r, " "))
 				}
 				return ok("%s", strings.Join(r, " "))
 			},
@@ -247,4 +262,15 @@ func fmtOpt(v float64, ok bool) string {
 		return "?"
 	}
 	return fmt.Sprintf("%.1f", v)
+}
+
+// lastLine is the last non-empty line of out, or a placeholder.
+func lastLine(out string) string {
+	ls := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(ls) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(ls[i]); l != "" {
+			return l
+		}
+	}
+	return "no output"
 }

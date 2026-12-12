@@ -163,3 +163,23 @@ func TestNoDockerAndLongSidebar(t *testing.T) {
 		t.Errorf("sidebar does not follow the selection to the last step:\n%s", v)
 	}
 }
+
+func TestStatusLineIsReplaced(t *testing.T) {
+	st := &Step{Group: "gpu", Title: "rounds", What: "w", Run: func(ctx context.Context, emit Emit) Result {
+		emit(KindStatus, "  round 1 of 3: host running (1 of 3)...")
+		emit(KindStatus, "  round 1 of 3: host 84.5, systrap running (2 of 3)...")
+		emit(KindOut, "  round 1: host 84.5, systrap 84.2 TFLOPS")
+		return Result{OK: true, Text: "done"}
+	}}
+	m := newModel(newEnv(&Config{EvalDir: "/e"}), []*Step{st})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "enter")
+	drain(t, m)
+	lines := m.state[0].lines
+	if len(lines) != 1 || lines[0].kind != KindOut {
+		t.Fatalf("status lines were kept: %+v", lines)
+	}
+	if strings.Contains(m.View(), "running (") {
+		t.Error("a status line is still shown after the step finished")
+	}
+}

@@ -23,6 +23,9 @@ func runPlain(e *Env, steps []*Step) {
 		fmt.Printf("%s %s\n\n", paint("1", "What this shows:"), s.What)
 		ctx := e.Begin()
 		r := s.Run(ctx, func(k LineKind, t string) {
+			if k == KindStatus {
+				return
+			}
 			if k == KindCmd {
 				t = paint("2", t)
 			}

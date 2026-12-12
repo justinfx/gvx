@@ -165,6 +165,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case lineMsg:
 		if st := m.state[msg.step]; st.run == msg.run {
+			if n := len(st.lines); n > 0 && st.lines[n-1].kind == KindStatus {
+				st.lines = st.lines[:n-1]
+			}
 			st.lines = append(st.lines, msg.l)
 			if msg.step == m.sel {
 				m.refresh()
@@ -373,11 +376,20 @@ func (m *model) refresh() {
 			if l.kind == KindSay && l.text != "" && i > 0 && st.lines[i-1].kind != KindSay {
 				b.WriteString("\n")
 			}
+			if l.kind == KindStatus {
+				b.WriteString(stRunning.Render(wrap.Render(l.text)) + "\n")
+				prevBlank = false
+				continue
+			}
 			b.WriteString(wrap.Render(l.text) + "\n")
 			prevBlank = l.text == ""
 		}
 		if st.running {
-			b.WriteString(m.spin.View() + stRunning.Render(" running... (esc stops)"))
+			if n := len(st.lines); n > 0 && st.lines[n-1].kind == KindStatus {
+				b.WriteString(m.spin.View() + stRunning.Render(" (esc stops)"))
+			} else {
+				b.WriteString(m.spin.View() + stRunning.Render(" running... (esc stops)"))
+			}
 		} else if st.result != nil {
 			b.WriteString("\n" + resultBox(*st.result, rw))
 		}

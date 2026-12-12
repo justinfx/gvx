@@ -23,6 +23,9 @@ const (
 	KindSay LineKind = iota // explanation printed by the demo
 	KindCmd                 // a command, as typed
 	KindOut                 // output of a command
+	// KindStatus is a progress line: it replaces the status line before it,
+	// and the next line of any other kind replaces it.
+	KindStatus
 )
 
 // Emit receives the lines of one running step.
