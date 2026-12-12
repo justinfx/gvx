@@ -26,6 +26,10 @@
 #   STACK_MEMORY    rungvx --memory for the whole sandbox (default 12g)
 #   STACK_DISK      size= of the docker data volume (default: rungvx default)
 #   STACK_TIMEOUT   seconds for each compose up --wait (default 600)
+#   STACK_HEALTH_INTERVAL  healthcheck interval for every service that has a
+#                   healthcheck, through an override file (default 1s, so the
+#                   up times measure startup, not Docker's 30 s default
+#                   interval); set to "none" to use the project's own
 #   STACK_WORK_DIR  where the work directory (docker data volume) goes; use a
 #                   local disk, since dockerd's writes go there (default SAFE_TMP)
 #   GVX_CACHE_DIR   rungvx layer cache; default: rungvx's own when
@@ -87,7 +91,7 @@ cleanup() { rm -rf -- "$WD"; }
 trap cleanup EXIT
 
 echo "work=$WD ($(df -PT "$WD" | awk 'NR==2 {print $2}'))"
-echo "dind_image=$DIND_IMAGE compose=$STACK_COMPOSE memory=$STACK_MEMORY disk=${STACK_DISK:-default} first=${STACK_FIRST:-none} profiles=${STACK_PROFILES:-none} cache=${CACHE[1]:-rungvx default}"
+echo "health_interval=${STACK_HEALTH_INTERVAL:-1s} dind_image=$DIND_IMAGE compose=$STACK_COMPOSE memory=$STACK_MEMORY disk=${STACK_DISK:-default} first=${STACK_FIRST:-none} profiles=${STACK_PROFILES:-none} cache=${CACHE[1]:-rungvx default}"
 "$GVX" version </dev/null | head -1
 echo "host: $(nproc) cpus, $(awk '/MemAvailable/ {printf "%.1f GiB available", $2/1048576}' /proc/meminfo)"
 
@@ -110,6 +114,15 @@ done
 step dockerd 0 $(($(now)-s)) "$(docker info --format "{{.Driver}} {{.ServerVersion}} cgroup{{.CgroupVersion}}")"
 
 cd /stack
+if [ "$HINT" != none ]; then
+  # Services with a healthcheck, from the normalized config: "  name:" at
+  # two spaces under services, "    healthcheck:" at four.
+  hs=$($C config 2>/dev/null | awk "/^services:/ {f=1; next} /^[^ ]/ {f=0} f && /^  [^ ]/ {svc=\$1; sub(/:\$/, \"\", svc)} f && /^    healthcheck:/ {print svc}")
+  O=/var/lib/docker/p13-override.yml
+  { echo "services:"; for h in $hs; do printf "  %s:\n    healthcheck:\n      interval: %s\n" "$h" "$HINT"; done; } >$O
+  C="$C -f $O"
+  echo "healthcheck interval $HINT for: $(echo $hs)"
+fi
 start pull; s=$(now); o=$($C pull -q 2>&1); rc=$?
 step pull $rc $(($(now)-s)) "$(echo "$o" | tail -3 | tr "\n" " " | cut -c1-200)"
 docker image ls --format "{{.Repository}}:{{.Tag}} {{.Size}}" | sed "s/^/image /"
@@ -147,6 +160,6 @@ s=$(date +%s%3N)
 "$GVX" run "${CACHE[@]}" --memory "$STACK_MEMORY" --auto-publish \
   -v "$CDIR:/stack:ro" "${ENVARGS[@]}" \
   --mount "$VOL" \
-  -e "USER=$(id -un)" -e "CFILE=$CFILE" -e "MIRROR=$MIRROR" -e "FIRST=${STACK_FIRST:-}" -e "PROFILES=${STACK_PROFILES:-}" -e "TMO=$STACK_TIMEOUT" \
+  -e "USER=$(id -un)" -e "CFILE=$CFILE" -e "MIRROR=$MIRROR" -e "FIRST=${STACK_FIRST:-}" -e "PROFILES=${STACK_PROFILES:-}" -e "TMO=$STACK_TIMEOUT" -e "HINT=${STACK_HEALTH_INTERVAL:-1s}" \
   "$DIND_IMAGE" sh -c "$INNER" </dev/null 2>&1 | grep -v 'platform=\|auto-publish enabled'
 printf 'S\ttotal\t%s\t%s\t\n' "${PIPESTATUS[0]}" "$(($(date +%s%3N) - s))"
