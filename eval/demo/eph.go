@@ -231,7 +231,7 @@ func ephGvxStep(e *Env) *Step {
 			} else {
 				items = append(items, "run the current launcher demo first for a side by side")
 			}
-			return ok("%s", bullets("gvx:", items))
+			return ok("%s", bullets("No setuid helper, nothing prepared ahead of time:", items))
 		},
 	}
 }
