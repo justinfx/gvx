@@ -104,7 +104,7 @@ func footprintStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "run", Title: "Memory footprint", Short: "Memory footprint",
-		What: "the memory an idle sandbox really uses (PSS, which shares libraries fairly), measured while it sleeps. gvx only uses memory while a sandbox runs. Rootless Docker keeps its daemons in memory all the time, whether or not a container runs.",
+		What: "the memory an idle sandbox really uses, measured while it sleeps (PSS, which splits shared libraries fairly).\n\ngvx only uses memory while a sandbox runs. Rootless Docker keeps its daemons in memory all the time, whether or not a container runs.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			args := []string{c.GVX, "run", "-net=none", c.Image, "sleep", "30"}
 			emit(KindCmd, displayCommand(args, c.EvalDir)+"   (in the background)")
@@ -143,7 +143,7 @@ func isolationStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "isolation", Title: "What the sandbox cannot see or touch", Short: "What it cannot touch",
-		What: "a sandbox is only useful if it keeps things out. Inside one: no host processes, no home directory, a read-only mount really is read only, and with -net=none there is no network at all. (The default network is NAT: outbound only, nothing reaches in unless you publish a port.)",
+		What: "a sandbox is only useful if it keeps things out. Inside one:\n\n• no host processes\n• no home directory\n• a read-only mount really is read only\n• with -net=none, no network at all\n\nThe default network is NAT: outbound only, and nothing reaches in unless you publish a port.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			dir, err := e.Scratch()
 			if err != nil {
@@ -215,7 +215,7 @@ func dockerStyleSteps(e *Env) []*Step {
 	return []*Step{
 		{
 			Group: "docker", Title: "The docker run flags you know", Short: "Familiar flags",
-			What: "rungvx takes the same everyday flags as docker run: -e for environment, -v for a host directory, --tmpfs for scratch space in memory. Files written to a -v directory appear on the host.",
+			What: "rungvx takes the same everyday flags as docker run:\n\n• -e for environment\n• -v for a host directory\n• --tmpfs for scratch space in memory\n\nFiles written to a -v directory appear on the host.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				dir, err := e.Scratch()
 				if err != nil {
@@ -238,7 +238,7 @@ func dockerStyleSteps(e *Env) []*Step {
 		},
 		{
 			Group: "docker", Title: "Publish a port", Short: "Publish a port",
-			What: "a web server in the sandbox, published to the host with -p like docker run -p. The host reaches it on 127.0.0.1; nothing else can, and the sandbox's own network is NAT (outbound only).",
+			What: "a web server in the sandbox, published to the host with -p, like docker run -p.\n\nThe host reaches it on 127.0.0.1 and nothing else can. The sandbox's own network is NAT (outbound only).",
 			Run: func(ctx context.Context, emit Emit) Result {
 				port, err := freePort()
 				if err != nil {

@@ -91,7 +91,7 @@ func perfSteps(e *Env) []*Step {
 	return []*Step{
 		{
 			Group: "perf", Title: "Performance: pure computation", Short: "Pure computation",
-			What: "a CPU-bound Python loop, timed on the host and in gvx, 3 rounds alternating. Work that stays on the CPU runs at full speed in the sandbox, so long computations barely notice it.",
+			What: "a CPU-bound Python loop, timed on the host and in gvx, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it, so the computation runs at full speed. The small gap is a fixed cost per run (starting the sandbox and Python), not a percentage, so long jobs barely notice it.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				code := "sum(i * i for i in range(30_000_000))"
 				hs, gs, okv := e.compare(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
@@ -103,7 +103,7 @@ func perfSteps(e *Env) []*Step {
 		},
 		{
 			Group: "perf", Title: "Performance: starting many programs", Short: "Starting many programs",
-			What: "a shell loop that starts 300 tiny programs. Starting a process is the sandbox's most expensive operation, so this is close to its worst case: shell-script-heavy and build-tool-heavy jobs feel it most. The gvx time includes starting the sandbox itself.",
+			What: "a shell loop that starts 300 tiny programs, timed on the host and in gvx.\n\nStarting a process is the sandbox's most expensive operation, so this is close to its worst case. Shell-script-heavy and build-tool-heavy jobs feel it most.\n\nThe gvx time includes starting the sandbox itself.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				loop := "i=0; while [ $i -lt 300 ]; do /bin/true; i=$((i+1)); done"
 				hs, gs, okv := e.compare(ctx, emit, []string{"sh", "-c", loop}, []string{c.GVX, "run", "-net=none", c.Image, "sh", "-c", loop})
@@ -116,7 +116,7 @@ func perfSteps(e *Env) []*Step {
 		},
 		{
 			Group: "perf", Title: "Performance: loading Python packages from the network", Short: "Python imports",
-			What: "importing a large Python package from the network tree, as a real job does at startup: thousands of small file lookups and reads over NFS. File-heavy work pays a moderate cost in the sandbox.",
+			What: "importing a large Python package from the network tree, as a real job does at startup.\n\nThat is thousands of small file lookups and reads over NFS, each passing through the sandbox's file layer. File-heavy work pays a moderate cost, once per job start.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				m := module()
 				code := "import " + m

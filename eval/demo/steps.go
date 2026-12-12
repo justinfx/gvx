@@ -57,7 +57,7 @@ func allSteps(e *Env) []*Step {
 	steps := []*Step{
 		{
 			Group: "run", Title: "Start a sandbox",
-			What: "rungvx runs a container image like docker run, as your own user, with no daemon and no root. Each run boots a fresh gVisor kernel, which is why uname reports a gVisor kernel instead of the host's.",
+			What: "rungvx runs a container image like docker run, as your own user, with no daemon and no root.\n\nEach run boots a fresh gVisor kernel, which is why uname reports a gVisor kernel instead of the host's.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				out, err := e.Run(ctx, emit, true, gvx(c.Image, "sh", "-c", `echo "hello from $(uname -sr), pid $$, user $(id -un)"`)...)
 				if err != nil || !strings.Contains(out, "hello from") {
@@ -68,7 +68,7 @@ func allSteps(e *Env) []*Step {
 		},
 		{
 			Group: "run", Title: "Startup time",
-			What: "how long a whole run of 'true' takes, from launch to exit, 5 times each. Short tools and test steps pay this on every call.",
+			What: "how long a whole run of 'true' takes, from launch to exit, 5 times each.\n\nShort tools and test steps pay this on every call.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				var g, d []time.Duration
 				emit(KindCmd, displayCommand(gvx(c.Image, "true"), c.EvalDir))
@@ -116,7 +116,7 @@ func allSteps(e *Env) []*Step {
 		},
 		{
 			Group: "limits", Title: "CPU and memory limits",
-			What: "--cpus and --memory are enforced by the sandbox itself, so they work for any user, even where the system does not hand out cgroup control. The guest sees exactly what it was given, and is stopped when it goes past its memory.",
+			What: "--cpus and --memory are enforced by the sandbox itself, so they work for any user, even where the system does not hand out cgroup control.\n\nThe guest sees exactly what it was given, and is stopped when it goes past its memory.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				out, _ := e.Run(ctx, emit, true, gvx("--cpus=2", "--memory=512m", c.Image, "sh", "-c", `echo "cpus: $(nproc)"; grep MemTotal /proc/meminfo`)...)
 				seen := strings.Contains(out, "cpus: 2") && strings.Contains(out, "524288 kB")
@@ -182,7 +182,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 	steps := []*Step{
 		{
 			Group: "project", Title: "You, inside the sandbox", Short: "You, inside the sandbox",
-			What: "with --user=host the sandbox runs as you: same uid and every supplementary group. Access to project trees comes from those groups, so this is what lets the sandbox read and write the same places you can.",
+			What: "with --user=host the sandbox runs as you: same uid and every supplementary group.\n\nAccess to project trees comes from those groups, so this is what lets the sandbox read and write the same places you can.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				hg := len(groups())
 				emit(KindSay, fmt.Sprintf("On the host: uid %d (%s), %d groups", os.Getuid(), userName(), hg))
@@ -196,7 +196,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 		},
 		{
 			Group: "project", Title: capFirst(c.TreeName) + " looks the same in gvx", Short: capFirst(c.TreeName),
-			What: capFirst(c.TreeName) + ", where projects and shots live, is a link farm under the hood: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups. A container only sees what is bind-mounted, so in Docker the absolute links point at nothing unless every storage area is mounted too. gvx runs as you, shows the links as they are and follows them, automounts included. The same listing runs on the host and in gvx, and must match line for line, including the places you cannot read on the host either. (Owners print as numbers so both sides compare the same.)",
+			What: capFirst(c.TreeName) + ", where projects and shots live, is a link farm under the hood: directories of absolute symlinks that point into automounted storage, with access granted through your Unix groups.\n\nA container only sees what is bind-mounted, so in Docker the absolute links point at nothing unless every storage area is mounted too. gvx runs as you, shows the links as they are and follows them, automounts included.\n\nThe same listing runs on the host and in gvx and must match line for line, including places you cannot read on the host either. Owners print as numbers so both sides compare the same.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				l := link()
 				if l == "" {
@@ -223,7 +223,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 	if c.GroupDir != "" {
 		steps = append(steps, &Step{
 			Group: "project", Title: "Job output in a shared group directory", Short: "Job output to a team dir",
-			What: "a job in the sandbox writes its output into a shared team directory that you can only write through a group. Checked from the host, the file should be yours, in the team's group, with your umask, so colleagues can use it straight away.",
+			What: "a job in the sandbox writes its output into a shared team directory that you can only write through a group.\n\nChecked from the host, the file should be yours, in the team's group, with your umask, so colleagues can use it straight away.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				gd, err := groupDir(e)
 				if err != nil {
@@ -248,7 +248,7 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 	}
 	steps = append(steps, &Step{
 		Group: "project", Title: "Compare: " + c.TreeName + " in rootless Docker", Short: "Docker comparison",
-		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ". The links resolve now, and file access still works through your groups. But inside the container you are root, and every owner and group it cannot map shows as nobody (65534), so anything that checks who you are or who owns a file sees the wrong answer. gvx shows your real uid, groups and owners.",
+		What: "rootless Docker with every storage area mounted read only, the most it can do for " + c.TreeName + ".\n\nThe links resolve now, and file access still works through your groups. But inside the container you are root, and every owner and group it cannot map shows as nobody (65534). Anything that checks who you are or who owns a file sees the wrong answer.\n\ngvx shows your real uid, groups and owners.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !haveDocker(c) {
 				return ok("%s", noDockerText)

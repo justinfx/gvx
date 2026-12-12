@@ -169,7 +169,7 @@ func gpuSteps(e *Env) []*Step {
 		},
 		{
 			Group: "gpu", Title: "GPU: the same work inside gvx", Short: "Same work in gvx",
-			What: "the same script, with your own python and torch from the network tree, inside the sandbox. The GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device. GPU speed moves a few percent between runs, so 3 more rounds alternate host and gvx and the result compares medians.",
+			What: "the same script, with your own python and torch from the network tree, inside the sandbox.\n\nThe GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device. Once work reaches the card, it runs as it does on the host.\n\nGPU speed moves a few percent between runs, so 3 more rounds alternate host and gvx, and the result compares medians.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				if err := g.setup(e); err != nil {
 					return note("%v", err)
