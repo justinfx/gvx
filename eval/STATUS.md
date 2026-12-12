@@ -259,3 +259,12 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
   - phase10 (render node, systrap, 3x RTX 6000): devices, selection and P2P on all 6 pairs correct (9.5 GB/s GPU1-GPU2, 5.7 to 7.4 across sockets). NCCL exit 0 on every case, workers 0, no SIGBUS; busbw 6.5 to 6.8 GB/s vs host 7.0 to 7.1; init 1.7 vs 0.3 s. Single, pair and shared runs OK including train (step 46 to 48 ms; 57 ms when two share GPU0).
   - phase9 rerun with the GPU free, eval `78ac145c` (measured): every step OK on host, KVM and systrap. Host / KVM / systrap: import 1.8 / 3.2 / 5.4 s; matmul 13.5 / 9.3-9.8 / 6.8-7.1 TFLOPS; conv 187 / 360-414 / 569-643 ms; train step 13.0 / 17.6-20.7 / 34.4-36.8 ms; tiny launch 4.7 / 5.5-5.6 / 4.7-5.7 us; pinned about 23 to 24 GB/s on all; whole script 6.2 / 8.7 / 15 s. Same as before the merge (train step 12.7 / 19.7 / 30.7 ms), so the maintainer's changes cost nothing measurable.
   - Open: `nccl_noshm` busbw 0.61 GB/s at 16 and 128 MB, about 11x below `nccl`; not compared before. Next: a host run with `NCCL_SHM_DISABLE=1` to see whether the host drops the same way (inference: expected fallback path).
+
+## Demo with both backends (2026-12-12, eval `78ac145c`, test host, measured)
+
+- All 19 demos OK. Startup median: systrap 31 ms, KVM 106 ms, rootless Docker 455 ms (first KVM startup reading after #388).
+- Pure computation (Python loop, 3 rounds): host 1830, systrap 1884 ms, KVM 2.44 s in every round (1.3x, +612 ms). First CPU-bound measurement on KVM; the earlier 1.0x was systrap. Inference, unverified: two-level page tables under KVM cost a memory-heavy interpreter. Next: a longer loop timed inside Python on both backends, and a compiled CPU loop, to separate the cause.
+- 1000 program starts: host 1475, systrap 1796, KVM 1797 ms; without the sandbox startup, 291 us per start on systrap and 205 us on KVM. The phase3 fork/exec gap (KVM 1.25x vs systrap 2.17x) does not show at this scale.
+- import torch: host 2.17, systrap 6.49 (3.0x), KVM 4.28 s (2.0x).
+- GPU 8192 matmul: host 81.8, systrap 83.7, KVM 83.9 TFLOPS median; host spread 7.6%.
+- Demo text corrected: KVM no longer claimed equal on computation or much cheaper per program start; systrap named the choice for long CPU-bound jobs.

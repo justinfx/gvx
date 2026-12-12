@@ -67,7 +67,7 @@ func perfSteps(e *Env) []*Step {
 	return []*Step{
 		{
 			Group: "perf", Title: "Performance: pure computation", Short: "Pure computation",
-			What: "a CPU-bound Python loop, timed on the host and in gvx on each backend, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it, so the computation runs at full speed. The small gap is a fixed cost per run (starting the sandbox and Python), not a percentage, so long jobs barely notice it.",
+			What: "a CPU-bound Python loop, timed on the host and in gvx on each backend, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it. On systrap the computation runs at full speed, and the small gap is a fixed cost per run (starting the sandbox and Python), so long jobs barely notice it.\n\nKVM has measured slower here, so for long CPU-bound jobs systrap is the better choice.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				code := "sum(i * i for i in range(30_000_000))"
 				t, okv := e.compareBackends(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
@@ -79,7 +79,7 @@ func perfSteps(e *Env) []*Step {
 		},
 		{
 			Group: "perf", Title: "Performance: starting many programs", Short: "Starting many programs",
-			What: "a shell loop that starts 1000 tiny programs, timed on the host and in gvx on each backend.\n\nStarting a process is the sandbox's most expensive operation, so this is close to its worst case. Shell-script-heavy and build-tool-heavy jobs feel it most, and this is where the backends differ most: KVM makes each start much cheaper than systrap.\n\nEach gvx time includes starting the sandbox once, so the sandbox's startup is timed separately and taken out of the cost per program.",
+			What: "a shell loop that starts 1000 tiny programs, timed on the host and in gvx on each backend.\n\nStarting a process is the sandbox's most expensive operation, so this is close to its worst case. Shell-script-heavy and build-tool-heavy jobs feel it most. KVM's cost per start is lower, but it starts the sandbox slower, so for short loops like this one the two backends come out close.\n\nEach gvx time includes starting the sandbox once, so the sandbox's startup is timed separately and taken out of the cost per program.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				const n = 1000
 				loop := fmt.Sprintf("i=0; while [ $i -lt %d ]; do /bin/true; i=$((i+1)); done", n)
