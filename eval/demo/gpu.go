@@ -169,43 +169,58 @@ func gpuSteps(e *Env) []*Step {
 		},
 		{
 			Group: "gpu", Title: "GPU: the same work inside gvx", Short: "Same work in gvx",
-			What: "the same script, with your own python and torch from the network tree, inside the sandbox.\n\nThe GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device. Once work reaches the card, it runs as it does on the host.\n\nGPU speed moves a few percent between runs, so 3 more rounds alternate host and gvx, and the result compares medians.",
+			What: "the same script, with your own python and torch from the network tree, inside the sandbox.\n\nThe GPU is reached through nvproxy, which checks every driver call instead of handing the sandbox the raw device. Once work reaches the card, it runs as it does on the host.\n\nGPU speed moves a few percent between runs, so 3 more rounds alternate the host and each gvx backend, and the result compares medians. A long, GPU-bound job like this one runs at the same speed on either backend; KVM helps jobs that make many small driver calls or start up often.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				if err := g.setup(e); err != nil {
 					return note("%v", err)
 				}
-				out, _ := e.Run(ctx, emit, true, inGVX(g.py, "/opt/gpu.py")...)
+				out, _ := e.Run(ctx, emit, true, withBackend(inGVX(g.py, "/opt/gpu.py"), "systrap")...)
 				gv, okv := parseTFLOPS(out)
 				if !okv {
 					return note("the GPU run in gvx did not finish (see the error above).")
 				}
-				hs, gs := []float64{}, []float64{gv}
+				bs := e.backends()
+				hs := []float64{}
+				gs := map[string][]float64{"systrap": {gv}}
 				if g.host > 0 {
 					hs = append(hs, g.host)
 				}
 				emit(KindSay, "")
-				emit(KindSay, "3 more rounds, host and gvx alternating:")
+				emit(KindSay, fmt.Sprintf("3 more rounds, alternating the host and gvx on %s:", strings.Join(bs, " and ")))
 				quiet := func(LineKind, string) {}
 				for i := 1; i <= 3; i++ {
 					ho, _ := e.Run(ctx, quiet, false, g.py, g.script)
-					go_, _ := e.Run(ctx, quiet, false, inGVX(g.py, "/opt/gpu.py")...)
 					h, okh := parseTFLOPS(ho)
-					v, okg := parseTFLOPS(go_)
-					emit(KindOut, fmt.Sprintf("  round %d: host %s, gvx %s TFLOPS", i, fmtOpt(h, okh), fmtOpt(v, okg)))
+					parts := []string{"host " + fmtOpt(h, okh)}
 					if okh {
 						hs = append(hs, h)
 					}
-					if okg {
-						gs = append(gs, v)
+					for _, b := range bs {
+						out, _ := e.Run(ctx, quiet, false, withBackend(inGVX(g.py, "/opt/gpu.py"), b)...)
+						v, okg := parseTFLOPS(out)
+						parts = append(parts, b+" "+fmtOpt(v, okg))
+						if okg {
+							gs[b] = append(gs[b], v)
+						}
 					}
+					emit(KindOut, fmt.Sprintf("  round %d: %s TFLOPS", i, strings.Join(parts, ", ")))
 					if ctx.Err() != nil {
 						return note("stopped.")
 					}
 				}
+				e.kvmMissing(emit)
 				if len(hs) == 0 {
 					return note("no host runs finished to compare with.")
 				}
-				return ok("%s", gpuVerdict(hs, gs))
+				var r []string
+				for _, b := range bs {
+					if len(gs[b]) == 0 {
+						r = append(r, "on "+b+", no run finished.")
+						continue
+					}
+					r = append(r, "On "+b+", "+gpuVerdict(hs, gs[b]))
+				}
+				return ok("%s", strings.Join(r, " "))
 			},
 		},
 		{

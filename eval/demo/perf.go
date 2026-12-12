@@ -34,30 +34,6 @@ func perfVerdict(what string, host, gvx []time.Duration) string {
 	return fmt.Sprintf("%s: host %s, gvx %s (median), %.1fx, so %s more per run.", what, fmtDur(h), fmtDur(g), r, fmtDur(g-h))
 }
 
-// compare times host and gvx alternately, 3 rounds each.
-func (e *Env) compare(ctx context.Context, emit Emit, host, gvx []string) (hs, gs []time.Duration, ok bool) {
-	emit(KindSay, "On the host:")
-	emit(KindCmd, displayCommand(host, e.Cfg.EvalDir))
-	emit(KindSay, "In gvx:")
-	emit(KindCmd, displayCommand(gvx, e.Cfg.EvalDir))
-	emit(KindSay, "")
-	for i := 1; i <= 3; i++ {
-		h, err := e.Time(ctx, host...)
-		if err != nil {
-			emit(KindOut, "host run failed: "+err.Error())
-			return nil, nil, false
-		}
-		g, err := e.Time(ctx, gvx...)
-		if err != nil {
-			emit(KindOut, "gvx run failed: "+err.Error())
-			return nil, nil, false
-		}
-		emit(KindOut, fmt.Sprintf("  round %d: host %s, gvx %s", i, fmtDur(h), fmtDur(g)))
-		hs, gs = append(hs, h), append(gs, g)
-	}
-	return hs, gs, true
-}
-
 func perfSteps(e *Env) []*Step {
 	c := e.Cfg
 	py, err := exec.LookPath("python3")
@@ -91,40 +67,56 @@ func perfSteps(e *Env) []*Step {
 	return []*Step{
 		{
 			Group: "perf", Title: "Performance: pure computation", Short: "Pure computation",
-			What: "a CPU-bound Python loop, timed on the host and in gvx, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it, so the computation runs at full speed. The small gap is a fixed cost per run (starting the sandbox and Python), not a percentage, so long jobs barely notice it.",
+			What: "a CPU-bound Python loop, timed on the host and in gvx on each backend, 3 rounds alternating.\n\nThe sandbox does not emulate the CPU: the program's instructions run directly on it, so the computation runs at full speed. The small gap is a fixed cost per run (starting the sandbox and Python), not a percentage, so long jobs barely notice it.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				code := "sum(i * i for i in range(30_000_000))"
-				hs, gs, okv := e.compare(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
+				t, okv := e.compareBackends(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
 				if !okv {
 					return note("a run failed (see above).")
 				}
-				return ok("%s", perfVerdict("pure computation", hs, gs))
+				return ok("%s", backendVerdicts("pure computation", t, e.backends()))
 			},
 		},
 		{
 			Group: "perf", Title: "Performance: starting many programs", Short: "Starting many programs",
-			What: "a shell loop that starts 300 tiny programs, timed on the host and in gvx.\n\nStarting a process is the sandbox's most expensive operation, so this is close to its worst case. Shell-script-heavy and build-tool-heavy jobs feel it most.\n\nThe gvx time includes starting the sandbox itself.",
+			What: "a shell loop that starts 1000 tiny programs, timed on the host and in gvx on each backend.\n\nStarting a process is the sandbox's most expensive operation, so this is close to its worst case. Shell-script-heavy and build-tool-heavy jobs feel it most, and this is where the backends differ most: KVM makes each start much cheaper than systrap.\n\nEach gvx time includes starting the sandbox once, so the sandbox's startup is timed separately and taken out of the cost per program.",
 			Run: func(ctx context.Context, emit Emit) Result {
-				loop := "i=0; while [ $i -lt 300 ]; do /bin/true; i=$((i+1)); done"
-				hs, gs, okv := e.compare(ctx, emit, []string{"sh", "-c", loop}, []string{c.GVX, "run", "-net=none", c.Image, "sh", "-c", loop})
+				const n = 1000
+				loop := fmt.Sprintf("i=0; while [ $i -lt %d ]; do /bin/true; i=$((i+1)); done", n)
+				gvx := []string{c.GVX, "run", "-net=none", c.Image}
+				t, okv := e.compareBackends(ctx, emit, []string{"sh", "-c", loop}, append(append([]string{}, gvx...), "sh", "-c", loop))
 				if !okv {
 					return note("a run failed (see above).")
 				}
-				per := (medianDur(gs) - medianDur(hs)) / 300
-				return ok("%s That is about %s extra per program started.", perfVerdict("300 program starts", hs, gs), fmtMicro(per))
+				var r []string
+				for _, b := range e.backends() {
+					var st []time.Duration
+					for range 3 {
+						d, err := e.Time(ctx, withBackend(append(append([]string{}, gvx...), "true"), b)...)
+						if err != nil {
+							return note("timing the %s startup failed: %v", b, err)
+						}
+						st = append(st, d)
+					}
+					per := (medianDur(t.gvx[b]) - medianDur(st) - medianDur(t.host)) / n
+					emit(KindOut, fmt.Sprintf("  %s sandbox startup alone: %s (median of 3)", b, fmtDur(medianDur(st))))
+					r = append(r, fmt.Sprintf("%s: host %s, gvx %s (median); without the %s sandbox startup, about %s extra per program started.",
+						b, fmtDur(medianDur(t.host)), fmtDur(medianDur(t.gvx[b])), fmtDur(medianDur(st)), fmtMicro(per)))
+				}
+				return ok("%d program starts. %s", n, strings.Join(r, " "))
 			},
 		},
 		{
 			Group: "perf", Title: "Performance: loading Python packages from the network", Short: "Python imports",
-			What: "importing a large Python package from the network tree, as a real job does at startup.\n\nThat is thousands of small file lookups and reads over NFS, each passing through the sandbox's file layer. File-heavy work pays a moderate cost, once per job start.",
+			What: "importing a large Python package from the network tree, as a real job does at startup, on the host and in gvx on each backend.\n\nThat is thousands of small file lookups and reads over NFS, each passing through the sandbox's file layer. File-heavy work pays a moderate cost, once per job start.",
 			Run: func(ctx context.Context, emit Emit) Result {
 				m := module()
 				code := "import " + m
-				hs, gs, okv := e.compare(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
+				t, okv := e.compareBackends(ctx, emit, []string{py, "-c", code}, inGVX(py, "-c", code))
 				if !okv {
 					return note("a run failed (see above).")
 				}
-				return ok("%s", perfVerdict("import "+m, hs, gs))
+				return ok("%s", backendVerdicts("import "+m, t, e.backends()))
 			},
 		},
 	}

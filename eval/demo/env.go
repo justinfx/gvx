@@ -31,7 +31,9 @@ type Emit func(kind LineKind, text string)
 // Env is the shared state of a demo session: settings, scratch space, the
 // running step's cancel function, and values one step hands to a later one.
 type Env struct {
-	Cfg *Config
+	backendOnce sync.Once
+	backendList []string
+	Cfg         *Config
 
 	mu       sync.Mutex
 	cancel   context.CancelFunc

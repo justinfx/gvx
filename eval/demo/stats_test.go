@@ -106,3 +106,30 @@ func TestFirstDiff(t *testing.T) {
 		t.Errorf("got %q %q %v", h, g, same)
 	}
 }
+
+func TestWithBackend(t *testing.T) {
+	got := strings.Join(withBackend([]string{"/b/rungvx", "run", "-net=none", "img", "true"}, "kvm"), " ")
+	if got != "/b/rungvx run --backend=kvm -net=none img true" {
+		t.Errorf("got %q", got)
+	}
+	in := []string{"/b/rungvx", "run", "img"}
+	_ = withBackend(in, "kvm")
+	if len(in) != 3 || in[2] != "img" {
+		t.Errorf("withBackend changed its input: %q", in)
+	}
+}
+
+func TestBackendVerdicts(t *testing.T) {
+	d := func(ms ...int) []time.Duration {
+		var r []time.Duration
+		for _, m := range ms {
+			r = append(r, time.Duration(m)*time.Millisecond)
+		}
+		return r
+	}
+	bt := bTimes{host: d(2000, 2000, 2000), gvx: map[string][]time.Duration{"systrap": d(5000, 5100, 5050), "kvm": d(3000, 3100, 3050)}}
+	v := backendVerdicts("import torch", bt, []string{"systrap", "kvm"})
+	if !strings.Contains(v, "import torch on systrap: host 2.00 s, gvx 5.05 s") || !strings.Contains(v, "import torch on kvm: host 2.00 s, gvx 3.05 s") {
+		t.Errorf("got %q", v)
+	}
+}

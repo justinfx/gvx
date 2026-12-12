@@ -68,18 +68,23 @@ func allSteps(e *Env) []*Step {
 		},
 		{
 			Group: "run", Title: "Startup time",
-			What: "how long a whole run of 'true' takes, from launch to exit, 5 times each.\n\nShort tools and test steps pay this on every call.",
+			What: "how long a whole run of 'true' takes, from launch to exit, 5 times each, on each gvx backend and in rootless Docker.\n\nShort tools and test steps pay this on every call.",
 			Run: func(ctx context.Context, emit Emit) Result {
-				var g, d []time.Duration
-				emit(KindCmd, displayCommand(gvx(c.Image, "true"), c.EvalDir))
-				for range 5 {
-					t, err := e.Time(ctx, gvx(c.Image, "true")...)
-					if err != nil {
-						return note("a gvx run failed: %v", err)
+				var d []time.Duration
+				g := map[string][]time.Duration{}
+				for _, b := range e.backends() {
+					args := withBackend(gvx(c.Image, "true"), b)
+					emit(KindCmd, displayCommand(args, c.EvalDir))
+					for range 5 {
+						t, err := e.Time(ctx, args...)
+						if err != nil {
+							return note("a gvx run on %s failed: %v", b, err)
+						}
+						g[b] = append(g[b], t)
 					}
-					g = append(g, t)
+					emit(KindOut, fmt.Sprintf("gvx %-8s %s", b+":", durs(g[b])))
+					emit(KindSay, "")
 				}
-				emit(KindOut, "gvx:    "+durs(g))
 				if haveDocker(c) {
 					dc := []string{"docker", "run", "--rm", "--pull=never", "--network", "none", c.Image, "true"}
 					emit(KindCmd, displayCommand(dc, c.EvalDir))
@@ -99,7 +104,12 @@ func allSteps(e *Env) []*Step {
 					emit(KindSay, "")
 					emit(KindSay, noDockerText)
 				}
-				return ok("%s", startupVerdict(g, d))
+				e.kvmMissing(emit)
+				var r []string
+				for _, b := range e.backends() {
+					r = append(r, b+": "+startupVerdict(g[b], d))
+				}
+				return ok("%s", strings.Join(r, " "))
 			},
 		},
 		{
@@ -136,6 +146,7 @@ func allSteps(e *Env) []*Step {
 		},
 	}
 	steps = append(steps[:3], append([]*Step{footprintStep(e)}, steps[3:]...)...)
+	steps = append(steps[:1], append([]*Step{backendsStep(e)}, steps[1:]...)...)
 	steps = append(steps, isolationStep(e))
 	steps = append(steps, dockerStyleSteps(e)...)
 	steps = append(steps, projectSteps(e, gvx)...)
