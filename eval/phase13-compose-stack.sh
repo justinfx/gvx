@@ -34,7 +34,7 @@
 # exit.
 #
 # Output rows:
-#   S step rc ms detail      one per step
+#   S step rc s detail       one per step (seconds; total in ms from the host)
 #   P service state health mem          from ps and stats
 #   U service port http_code            fetch of each published port
 # plus "log <service>:" blocks for unhealthy services.
@@ -86,7 +86,7 @@ echo "host: $(nproc) cpus, $(awk '/MemAvailable/ {printf "%.1f GiB available", $
 # The script runs inside the sandbox. dockerd logs to the data volume: the
 # dind entrypoint mounts a tmpfs over /tmp.
 INNER='
-now() { date +%s%3N; }
+now() { date +%s; }
 step() { printf "S\t%s\t%s\t%s\t%s\n" "$1" "$2" "$3" "$4"; }
 export DOCKER_HOST=unix:///var/run/docker.sock
 C="docker compose -p p13 -f /stack/$CFILE"
@@ -138,6 +138,6 @@ s=$(date +%s%3N)
 "$GVX" run "${CACHE[@]}" --memory "$STACK_MEMORY" --auto-publish \
   -v "$CDIR:/stack:ro" "${ENVARGS[@]}" \
   --mount "$VOL" \
-  -e "CFILE=$CFILE" -e "MIRROR=$MIRROR" -e "FIRST=${STACK_FIRST:-}" -e "PROFILES=${STACK_PROFILES:-}" -e "TMO=$STACK_TIMEOUT" \
+  -e "USER=$(id -un)" -e "CFILE=$CFILE" -e "MIRROR=$MIRROR" -e "FIRST=${STACK_FIRST:-}" -e "PROFILES=${STACK_PROFILES:-}" -e "TMO=$STACK_TIMEOUT" \
   "$DIND_IMAGE" sh -c "$INNER" </dev/null 2>&1 | grep -v 'platform=\|auto-publish enabled'
 printf 'S\ttotal\t%s\t%s\t\n' "${PIPESTATUS[0]}" "$(($(date +%s%3N) - s))"
