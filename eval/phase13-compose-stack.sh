@@ -185,5 +185,5 @@ s=$(date +%s%3N)
   -v "$CDIR:/stack:ro" "${ENVARGS[@]}" \
   --mount "$VOL" \
   -e "USER=$(id -un)" -e "CFILE=$CFILE" -e "MIRROR=$MIRROR" -e "FIRST=${STACK_FIRST:-}" -e "PROFILES=${STACK_PROFILES:-}" -e "TMO=$STACK_TIMEOUT" -e "HINT=${STACK_HEALTH_INTERVAL:-1s}" \
-  "$DIND_IMAGE" sh -c "$INNER" </dev/null 2>&1 | grep -v 'platform=\|auto-publish enabled'
+  "$DIND_IMAGE" sh -c "$INNER" </dev/null 2>&1 | grep --line-buffered -v 'platform=\|auto-publish enabled'
 printf 'S\ttotal\t%s\t%s\t\n' "${PIPESTATUS[0]}" "$(($(date +%s%3N) - s))"
