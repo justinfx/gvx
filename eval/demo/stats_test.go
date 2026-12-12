@@ -159,7 +159,7 @@ func TestPickCacheDir(t *testing.T) {
 	if got, _ := pickCacheDir("/set", "/local/c", "/home/u", tmp, "/nowrite"); got != "/set" {
 		t.Fatalf("site setting ignored: %s", got)
 	}
-	if got, _ := pickCacheDir("", "/local/c", "/home/u", tmp, "/nowrite"); got != "/local/c/gvx" {
+	if got, _ := pickCacheDir("", "/local/c", "/home/u", tmp, "/nowrite"); got != "" {
 		t.Fatalf("XDG outside home ignored: %s", got)
 	}
 	got, err := pickCacheDir("", "/home/u/.cache", "/home/u", tmp, "/nowrite")

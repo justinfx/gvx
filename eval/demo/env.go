@@ -143,13 +143,13 @@ func (e *Env) Cleanup() {
 // CacheDir is where rungvx keeps image layers and named volumes for the
 // demo. Without a setting, rungvx would use ~/.cache/gvx, which is a network
 // home with a quota on many workstations. Order: GVX_CACHE_DIR from site.env;
-// XDG_CACHE_HOME/gvx when the user set it outside their home; else a
+// gvx's default when the user set XDG_CACHE_HOME outside their home (no flag); else a
 // per-user directory under the realpath of SAFE_TMP. It is kept between runs
 // so later runs start warm.
 func (e *Env) CacheDir() (string, error) {
 	e.cacheOnce.Do(func() {
 		e.cacheDir, e.cacheErr = pickCacheDir(e.Cfg.CacheDir, os.Getenv("XDG_CACHE_HOME"), os.Getenv("HOME"), e.Cfg.SafeTmp, e.Cfg.NoWritePrefix)
-		if e.cacheErr == nil {
+		if e.cacheErr == nil && e.cacheDir != "" {
 			e.cacheErr = os.MkdirAll(e.cacheDir, 0o700)
 		}
 	})
@@ -161,7 +161,9 @@ func pickCacheDir(set, xdg, home, safeTmp, noWrite string) (string, error) {
 		return set, nil
 	}
 	if xdg != "" && filepath.IsAbs(xdg) && (home == "" || !under(xdg, []string{home})) {
-		return filepath.Join(xdg, "gvx"), nil
+		// gvx's own default ($XDG_CACHE_HOME/gvx/layers) is already safe:
+		// pass nothing, so the demo shares the cache the user already has.
+		return "", nil
 	}
 	if safeTmp == "" || noWrite == "" {
 		return "", errors.New("set GVX_CACHE_DIR, or SAFE_TMP and NO_WRITE_PREFIX, in site.env: image layers must not go to the network home")
@@ -187,6 +189,9 @@ func (e *Env) withCache(args []string) []string {
 	if err != nil {
 		// Refuse rather than fall back to ~/.cache.
 		return []string{"sh", "-c", "echo \"gvx-demo: $1\" >&2; exit 1", "sh", err.Error()}
+	}
+	if dir == "" {
+		return args
 	}
 	out := append([]string{args[0], args[1], "-cache-dir", dir}, args[2:]...)
 	return out
