@@ -177,7 +177,7 @@ func ephCurrentStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "eph", Title: "Current approach: setuid bwrap launcher", Short: "Current launcher",
-		What: "the sandbox the ephemeral testing project uses today: a setuid helper that starts bubblewrap with an empty in-memory " + c.EphTree + ", plus one read-only bind per storage area.\n\nThe job counts what it sees in the project directory, writes a marker there, and writes a file into the working directory. The marker must not reach the host; the working directory file must.\n\nThe launcher prepares its view of the host before every start, so expect this to take a while.",
+		What: "the sandbox the ephemeral testing project uses today: a setuid helper that starts bubblewrap with an empty in-memory " + c.EphTree + ", plus one read-only bind per storage area.\n\nThe job counts what it sees in the project directory, writes a marker there, and writes a file into the working directory. The marker must not reach the host; the working directory file must.\n\nThe launcher prepares its view of the host before every start, one bind per storage area, so this can take over a minute.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if c.EphLauncher == "" {
 				return note("set EPH_LAUNCHER (and EPH_SETUP if it needs an environment) in site.env to compare with the current launcher.")
@@ -206,20 +206,20 @@ func ephCurrentStep(e *Env) *Step {
 			other := 0
 			for try := 1; try <= 2; try++ {
 				other = 0
-				emit(KindStatus, fmt.Sprintf("starting the launcher (try %d of 2)...", try))
+				emit(KindStatus, fmt.Sprintf("starting the launcher (try %d of 2), this can take over a minute...", try))
+				tryStart := time.Now()
 				filter := func(k LineKind, t string) {
 					if strings.HasPrefix(t, "demo: ") {
 						emit(KindOut, t)
 					} else {
 						other++
 						if other%200 == 0 {
-							emit(KindStatus, fmt.Sprintf("launcher: %d lines of its own output so far", other))
+							emit(KindStatus, fmt.Sprintf("launcher preparing (can take over a minute): %s, %d lines of its own output", fmtDur(time.Since(tryStart)), other))
 						}
 					}
 				}
-				s := time.Now()
 				out, err = e.Run(ctx, filter, false, "bash", "-c", script, "bash", ephInner, c.EphTree, marker, tool)
-				took = time.Since(s)
+				took = time.Since(tryStart)
 				if ctx.Err() != nil {
 					return note("stopped.")
 				}
