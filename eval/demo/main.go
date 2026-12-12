@@ -92,6 +92,11 @@ func main() {
 	// only that panel. Shift+drag still gives the terminal's own selection.
 	m := newModel(env, steps)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// Closing the terminal sends SIGHUP; quit normally so the scratch files
+	// are removed. (Bubble Tea already handles SIGINT and SIGTERM.)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() { <-hup; p.Quit() }()
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gvx-demo:", err)
 	}

@@ -91,8 +91,13 @@ func (e *Env) Scratch() (string, error) {
 	}
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
-	dir := filepath.Join(real, fmt.Sprintf("gvx-demo-%s-%d", host, os.Getpid()))
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	// A fresh directory per run, so runs by different people, or on
+	// different hosts sharing SAFE_TMP, never touch each other's files.
+	dir, err := os.MkdirTemp(real, fmt.Sprintf("gvx-demo-%s-%s-", userName(), host))
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
 		return "", err
 	}
 	e.scratch = dir

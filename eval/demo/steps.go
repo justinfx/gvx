@@ -241,7 +241,9 @@ func projectSteps(e *Env, gvx func(...string) []string) []*Step {
 					return note("%v", err)
 				}
 				gname := groupOf(gd)
-				f := filepath.Join(gd, fmt.Sprintf("gvx-demo-%d.txt", os.Getpid()))
+				hn, _ := os.Hostname()
+				hn, _, _ = strings.Cut(hn, ".")
+				f := filepath.Join(gd, fmt.Sprintf("gvx-demo-%s-%s-%d.txt", userName(), hn, os.Getpid()))
 				e.RemoveLater(f)
 				_ = os.Remove(f)
 				args := append(append([]string{}, host...), "--umask", "host", "--mount", "type=bind,src="+gd+",dst="+gd+",perms=host,symlinks=host")
