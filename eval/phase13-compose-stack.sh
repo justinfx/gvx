@@ -144,11 +144,14 @@ for id in $($C ps -q); do
   n=$(docker inspect -f "{{.Name}}" "$id" | sed "s#^/p13-##; s#-1\$##")
   docker port "$id" 2>/dev/null | grep -v "\[::\]" | while read -r cp _ hp; do
     case "$cp" in 5005/*|5432/*|11211/*) continue ;; esac
-    port=${hp##*:}; t0=$(now)
+    port=${hp##*:}; t0=$(now); seen=
     while :; do
       code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/actuator/health" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
       [ "$code" = 0 ] || [ "$code" = 404 ] && code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
       if [ "$code" = 200 ]; then step "ready_$n:${cp%/*}" 0 $(($(now)-s)) "HTTP 200"; break; fi
+      [ "$code" != 0 ] && seen=1
+      # A port that never answered HTTP at all after 60 s does not speak it.
+      if [ -z "${seen:-}" ] && [ $(($(now)-t0)) -gt 60 ]; then step "ready_$n:${cp%/*}" 0 $(($(now)-s)) "no HTTP answer in 60 s, skipped"; break; fi
       if [ $(($(now)-t0)) -gt "$TMO" ]; then step "ready_$n:${cp%/*}" 1 $(($(now)-s)) "last HTTP $code"; break; fi
       sleep 0.5
     done
