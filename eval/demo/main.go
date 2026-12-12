@@ -47,6 +47,7 @@ type Config struct {
 	EphLauncher string   // the current sandbox launcher, as a command prefix
 	EphEnv      []string // KEY=VALUE pairs set inside both sandboxes
 	EphShims    []string // SRC:DST read-only binds of a host dir over another path
+	EphShimTool string   // a tool the shims replace; default: first executable in the first shim
 	DindImage   string   // image with dockerd, the docker CLI and compose
 	DindMirror  string   // registry mirror for dockerd inside the sandbox
 	WebImage    string   // small image with sh, httpd and wget for the stack demo
@@ -62,7 +63,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "usage: gvx-demo [--plain] [--only run|limits|isolation|docker|project|perf|gpu|eph]\n\n")
 		fmt.Fprintf(os.Stderr, "Settings come from eval/site.env or the environment: IMAGE, MOUNT_ROOTS,\n")
 		fmt.Fprintf(os.Stderr, "LINKFARM_DIR, GROUP_DIR, SAFE_TMP, NO_WRITE_PREFIX, ABI_VERSION, COMPARE_DOCKER, GVX_CACHE_DIR,\n")
-		fmt.Fprintf(os.Stderr, "EPH_TREE, EPH_SETUP, EPH_LAUNCHER, EPH_ENV, EPH_SHIMS, DIND_IMAGE, DIND_MIRROR, WEB_IMAGE.\n")
+		fmt.Fprintf(os.Stderr, "EPH_TREE, EPH_SETUP, EPH_LAUNCHER, EPH_ENV, EPH_SHIMS, EPH_SHIM_TOOL, DIND_IMAGE, DIND_MIRROR, WEB_IMAGE.\n")
 	}
 	flag.Parse()
 
@@ -172,6 +173,7 @@ func loadConfig() (*Config, error) {
 		EphLauncher:   get("EPH_LAUNCHER", ""),
 		EphEnv:        strings.Fields(get("EPH_ENV", "")),
 		EphShims:      strings.Fields(get("EPH_SHIMS", "")),
+		EphShimTool:   get("EPH_SHIM_TOOL", ""),
 		DindImage:     get("DIND_IMAGE", ""),
 		DindMirror:    get("DIND_MIRROR", ""),
 		WebImage:      get("WEB_IMAGE", "busybox:1.36"),

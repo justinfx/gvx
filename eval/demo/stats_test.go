@@ -190,3 +190,23 @@ func TestWithCache(t *testing.T) {
 		t.Fatalf("non-gvx command changed: %q", got)
 	}
 }
+
+func TestParseIDsAndShim(t *testing.T) {
+	out := "demo: groups: 298, shown as 65534: 4, new file group 1032 (primary 1032)\ndemo: wtX resolves to /vol/bin/wtX\n"
+	r := ephRun{ids: parseIDs(out), shim: parseShim(out, "wtX")}
+	if !r.ids.ok || r.ids.groups != 298 || r.ids.nobody != 4 || r.ids.fileGid != "1032" || r.ids.primary != 1032 {
+		t.Fatalf("parseIDs = %+v", r.ids)
+	}
+	got := strings.Join(idItems(r, 298, "wtX", "/vol/bin"), " | ")
+	want := "298 of your 298 groups, 4 of them shown as nobody (65534) | new files get your primary group (1032) | wtX resolves to the shim (/vol/bin/wtX)"
+	if got != want {
+		t.Fatalf("idItems =\n%s\nwant\n%s", got, want)
+	}
+	r.shim = "/other/bin/wtX"
+	if got := idItems(r, 298, "wtX", "/vol/bin"); got[len(got)-1] != "wtX resolves to /other/bin/wtX, not the shim" {
+		t.Fatalf("not-shim case: %q", got[len(got)-1])
+	}
+	if parseIDs("bwrap: error\n").ok {
+		t.Fatal("parseIDs without the line should not be ok")
+	}
+}

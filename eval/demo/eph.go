@@ -17,6 +17,16 @@ import (
 type ephRun struct {
 	took    time.Duration
 	entries int // entries in the project directory before the job wrote
+	ids     ephIDs
+	shim    string // where the shim tool resolved, "" when not checked
+}
+
+// ephIDs is what the job reported about its groups.
+type ephIDs struct {
+	groups, nobody int    // supplementary groups, and how many show as 65534
+	fileGid        string // group of the new marker
+	primary        int
+	ok             bool
 }
 
 // ephInner is the job both sandboxes run: count what is in the project
@@ -26,7 +36,9 @@ type ephRun struct {
 const ephInner = `T=$1; M=$2
 echo "demo: $T has $(ls -A "$T" 2>/dev/null | wc -l) entries: $(ls "$T" 2>/dev/null | head -4 | tr '\n' ' ')"
 if touch "$T/$M" 2>/dev/null; then echo "demo: wrote $T/$M"; else echo "demo: could not write $T/$M"; fi
-echo kept >"$M.txt" && echo "demo: wrote $M.txt in the working directory"`
+echo kept >"$M.txt" && echo "demo: wrote $M.txt in the working directory"
+echo "demo: groups: $(id -G | wc -w), shown as 65534: $(id -G | tr ' ' '\n' | grep -cx 65534), new file group $(stat -c %g "$T/$M" 2>/dev/null || echo -) (primary $(id -g))"
+if [ -n "$3" ]; then echo "demo: $3 resolves to $(command -v "$3" || echo nothing)"; fi`
 
 func ephSteps(e *Env) []*Step {
 	c := e.Cfg
@@ -45,6 +57,83 @@ func ephMarker() string {
 	hn, _ := os.Hostname()
 	hn, _, _ = strings.Cut(hn, ".")
 	return fmt.Sprintf("gvx-demo-%s-%s-%d", userName(), hn, os.Getpid())
+}
+
+// parseIDs reads the job's groups line.
+func parseIDs(out string) ephIDs {
+	var r ephIDs
+	for _, l := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(l, "demo: groups: "); ok {
+			_, err := fmt.Sscanf(rest, "%d, shown as 65534: %d, new file group %s (primary %d)", &r.groups, &r.nobody, &r.fileGid, &r.primary)
+			r.ok = err == nil
+		}
+	}
+	return r
+}
+
+// parseShim returns where the job found tool.
+func parseShim(out, tool string) string {
+	if tool == "" {
+		return ""
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(l, "demo: "+tool+" resolves to "); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+// shimTool is the tool the shim check looks up, and the directory the shim
+// is bound over: EPH_SHIM_TOOL, else the first executable in the first shim.
+func shimTool(c *Config) (tool, dst string) {
+	for _, sh := range c.EphShims {
+		src, d, ok := strings.Cut(sh, ":")
+		if !ok {
+			continue
+		}
+		if c.EphShimTool != "" {
+			if _, err := os.Stat(filepath.Join(src, c.EphShimTool)); err == nil {
+				return c.EphShimTool, d
+			}
+			continue
+		}
+		ents, _ := os.ReadDir(src)
+		for _, en := range ents {
+			if fi, err := en.Info(); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+				return en.Name(), d
+			}
+		}
+	}
+	return "", ""
+}
+
+// idItems describes groups, file group and shims as result bullets.
+func idItems(r ephRun, hostGroups int, tool, dst string) []string {
+	var items []string
+	if r.ids.ok {
+		g := fmt.Sprintf("%d of your %d groups, with real ids", r.ids.groups, hostGroups)
+		if r.ids.nobody > 0 {
+			g = fmt.Sprintf("%d of your %d groups, %d of them shown as nobody (65534)", r.ids.groups, hostGroups, r.ids.nobody)
+		}
+		items = append(items, g)
+		if r.ids.fileGid == strconv.Itoa(r.ids.primary) {
+			items = append(items, "new files get your primary group ("+r.ids.fileGid+")")
+		} else {
+			items = append(items, fmt.Sprintf("new files get group %s (primary %d)", r.ids.fileGid, r.ids.primary))
+		}
+	}
+	if tool != "" {
+		switch {
+		case r.shim == "" || r.shim == "nothing":
+			items = append(items, tool+" not found on PATH")
+		case strings.HasPrefix(r.shim, strings.TrimSuffix(dst, "/")+"/"):
+			items = append(items, tool+" resolves to the shim ("+r.shim+")")
+		default:
+			items = append(items, tool+" resolves to "+r.shim+", not the shim")
+		}
+	}
+	return items
 }
 
 // parseEntries reads the count from the job's first line.
@@ -98,10 +187,11 @@ func ephCurrentStep(e *Env) *Step {
 				return note("%v", err)
 			}
 			marker := ephMarker()
+			tool, dst := shimTool(c)
 			if _, err := os.Lstat(filepath.Join(c.EphTree, marker)); err == nil {
 				return note("%s already exists on the host; not running.", filepath.Join(c.EphTree, marker))
 			}
-			script := "cd " + shellQuote(dir) + "\n" + c.EphSetup + "\nexec " + c.EphLauncher + ` bash -c "$1" demo "$2" "$3"`
+			script := "cd " + shellQuote(dir) + "\n" + c.EphSetup + "\nexec " + c.EphLauncher + ` bash -c "$1" demo "$2" "$3" "$4"`
 			for _, l := range strings.Split(strings.TrimSpace(c.EphSetup), "\n") {
 				if strings.TrimSpace(l) != "" {
 					emit(KindCmd, "$ "+strings.TrimSpace(l))
@@ -128,7 +218,7 @@ func ephCurrentStep(e *Env) *Step {
 					}
 				}
 				s := time.Now()
-				out, err = e.Run(ctx, filter, false, "bash", "-c", script, "bash", ephInner, c.EphTree, marker)
+				out, err = e.Run(ctx, filter, false, "bash", "-c", script, "bash", ephInner, c.EphTree, marker, tool)
 				took = time.Since(s)
 				if ctx.Err() != nil {
 					return note("stopped.")
@@ -144,14 +234,22 @@ func ephCurrentStep(e *Env) *Step {
 			emit(KindSay, fmt.Sprintf("The launcher printed %d lines of its own, hidden here.", other))
 			leaked, kept := ephCheckHost(emit, c.EphTree, dir, marker)
 			n := parseEntries(out)
+			run := ephRun{took: took, entries: n, ids: parseIDs(out), shim: parseShim(out, tool)}
 			e.mu.Lock()
-			e.ephCurrent = &ephRun{took: took, entries: n}
+			e.ephCurrent = &run
 			e.mu.Unlock()
 			if leaked {
 				return note("the marker reached the real %s.", c.EphTree)
 			}
-			return ok("%s from start to finish. The job saw %d entries in %s (an empty tmpfs plus what the launcher creates), its marker was discarded, and the working directory file %s.",
-				fmtDur(took), n, c.EphTree, map[bool]string{true: "reached the host", false: "did not reach the host"}[kept])
+			items := []string{
+				fmt.Sprintf("%s from start to finish", fmtDur(took)),
+				fmt.Sprintf("the job saw %d entries in %s (an empty tmpfs plus what the launcher creates), and its marker was discarded", n, c.EphTree),
+			}
+			if kept {
+				items = append(items, "the working directory file reached the host")
+			}
+			items = append(items, idItems(run, len(groups()), tool, dst)...)
+			return ok("%s", bullets("Current launcher:", items))
 		},
 	}
 }
@@ -180,7 +278,7 @@ func ephGvxStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "eph", Title: "The same job in gvx", Short: "Same job in gvx",
-		What: "the same job in gvx, with no setuid helper and nothing prepared ahead of time.\n\n" + c.EphTree + " is a copy-on-write overlay of the real directory: the job sees the real files, and anything it writes is thrown away at exit. Everything else is the host, read only, through your own groups, with autofs mounting storage on first use. Only the working directory is writable on the host.\n\nCompare the start time and what the job saw in the project directory with the current launcher.",
+		What: "the same job in gvx, with no setuid helper and nothing prepared ahead of time.\n\n" + c.EphTree + " is a copy-on-write overlay of the real directory: the job sees the real files, and anything it writes is thrown away at exit. Everything else is the host, read only, through your own groups, with autofs mounting storage on first use. Only the working directory is writable on the host.\n\nThe job also reports your groups, the group its new file got, and which copy of a shimmed tool it finds on PATH.\n\nCompare the start time and what the job saw in the project directory with the current launcher.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !under(c.EphTree, c.MountRoots) {
 				return note("EPH_TREE %s is not under MOUNT_ROOTS, so gvx would not see the host around it.", c.EphTree)
@@ -190,11 +288,12 @@ func ephGvxStep(e *Env) *Step {
 				return note("%v", err)
 			}
 			marker := ephMarker() + "-gvx"
+			tool, dst := shimTool(c)
 			if _, err := os.Lstat(filepath.Join(c.EphTree, marker)); err == nil {
 				return note("%s already exists on the host; not running.", filepath.Join(c.EphTree, marker))
 			}
-			args := append(ephGvxArgs(e, dir), c.Image, "sh", "-c", ephInner, "sh", c.EphTree, marker)
-			show := append(append([]string{}, args[:len(args)-4]...), "sh", "-c", "<job>", c.EphTree, marker)
+			args := append(ephGvxArgs(e, dir), c.Image, "sh", "-c", ephInner, "sh", c.EphTree, marker, tool)
+			show := append(append([]string{}, args[:len(args)-5]...), "sh", "-c", "<job>", c.EphTree, marker, tool)
 			emit(KindCmd, displayCommand(e.withCache(show), c.EvalDir)+"   (the same job)")
 			s := time.Now()
 			out, err := e.Run(ctx, emit, false, args...)
@@ -223,11 +322,17 @@ func ephGvxStep(e *Env) *Step {
 			if kept {
 				items = append(items, "the working directory file reached the host, owned by you")
 			}
+			run := ephRun{took: took, entries: n, ids: parseIDs(out), shim: parseShim(out, tool)}
+			items = append(items, idItems(run, len(groups()), tool, dst)...)
 			e.mu.Lock()
 			cur := e.ephCurrent
 			e.mu.Unlock()
 			if cur != nil {
-				items = append(items, fmt.Sprintf("current launcher: %s, and %d entries in an empty project directory", fmtDur(cur.took), cur.entries))
+				cmp := fmt.Sprintf("current launcher: %s, and %d entries in an empty project directory", fmtDur(cur.took), cur.entries)
+				if cur.ids.ok && run.ids.ok && cur.ids.nobody != run.ids.nobody {
+					cmp += fmt.Sprintf("; %d groups shown as nobody there, %d here", cur.ids.nobody, run.ids.nobody)
+				}
+				items = append(items, cmp)
 			} else {
 				items = append(items, "run the current launcher demo first for a side by side")
 			}
@@ -276,7 +381,7 @@ func ephStackStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "eph", Title: "Its service stack, with no Docker on the host", Short: "Service stack, no Docker",
-		What: "the tests also need a stack of services started with docker compose. Here a real dockerd, the docker CLI and compose run inside one gvx sandbox, so the host needs no Docker install and no daemon.\n\nThe stack is small: a web server with a healthcheck, and a client that waits for it to be healthy and reaches it by service name. The compose file is unchanged from what Docker would run. The port compose picks is published on the host's 127.0.0.1, and the host fetches the page.\n\nThe Docker data lives in a disk image in the demo's scratch directory and image layers in the demo cache, never in your home directory. Each run starts with empty Docker data, so it includes the image pulls. The first run also fills the gvx image cache with the dind image, which can take minutes.",
+		What: "the tests also need a stack of services started with docker compose. Here a real dockerd, the docker CLI and compose run inside one gvx sandbox, so the host needs no Docker install and no daemon.\n\nThe stack is small: a web server with a healthcheck, and a client that waits for it to be healthy and reaches it by service name. The compose file is unchanged from what Docker would run. The port compose picks is published on the host's 127.0.0.1, and the host fetches the page. Then a second sandbox, set up like the test job, fetches it through host.docker.internal, the way tests reach their services.\n\nThe Docker data lives in a disk image in the demo's scratch directory and image layers in the demo cache, never in your home directory. Each run starts with empty Docker data, so it includes the image pulls. The first run also fills the gvx image cache with the dind image, which can take minutes.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			dir, err := e.Scratch()
 			if err != nil {
@@ -398,11 +503,17 @@ func ephStackStep(e *Env) *Step {
 					emit(KindOut, strings.TrimSpace(string(body)))
 					up := time.Since(start)
 					if strings.Contains(string(body), "hello-from-web") {
-						return ok("%s", bullets("The stack ran inside gvx with no Docker on the host:", []string{
+						items := []string{
 							fmt.Sprintf("%s from a cold start to the page on the host, image pulls included", fmtDur(up)),
 							"the healthcheck gated the client, which reached the web server by service name",
 							"the port compose picked was published on 127.0.0.1:" + port,
-						}))
+						}
+						j, joined := ephJoin(ctx, e, emit, dir, port)
+						items = append(items, j)
+						if !joined {
+							return note("%s", bullets("The stack ran inside gvx, but a test sandbox could not reach it:", items))
+						}
+						return ok("%s", bullets("The stack ran inside gvx with no Docker on the host:", items))
 					}
 					return note("127.0.0.1:%s answered, but not with the expected page.", port)
 				}
@@ -413,6 +524,37 @@ func ephStackStep(e *Env) *Step {
 			return note("nothing answered on 127.0.0.1:%s.", port)
 		},
 	}
+}
+
+// joinScript fetches a URL with whatever the image has.
+const joinScript = `u=$1
+{ wget -q -O- "$u" 2>/dev/null || curl -fsS "$u" 2>/dev/null || python3 -c 'import sys,urllib.request; print(urllib.request.urlopen(sys.argv[1]).read().decode())' "$u" 2>&1; } | head -3`
+
+// ephJoin runs a second sandbox, set up like the test job's (when EPH_TREE
+// is set), that reaches the stack through host.docker.internal, the way the
+// tests would reach their services. It returns one result bullet.
+func ephJoin(ctx context.Context, e *Env, emit Emit, dir, port string) (string, bool) {
+	c := e.Cfg
+	emit(KindSay, "")
+	emit(KindSay, "From a second sandbox, as the tests would reach their services:")
+	a := []string{c.GVX, "run"}
+	if c.EphTree != "" {
+		a = ephGvxArgs(e, dir)
+	}
+	url := "http://host.docker.internal:" + port + "/"
+	args := append(a, c.Image, "sh", "-c", joinScript, "sh", url)
+	show := append(append([]string{}, args[:len(args)-4]...), "sh", "-c", "<fetch "+url+">")
+	emit(KindCmd, displayCommand(e.withCache(show), c.EvalDir))
+	s := time.Now()
+	out, _ := e.Run(ctx, emit, false, args...)
+	took := time.Since(s)
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		emit(KindOut, l)
+	}
+	if strings.Contains(out, "hello-from-web") {
+		return fmt.Sprintf("a test sandbox reached the stack at host.docker.internal:%s in %s", port, fmtDur(took)), true
+	}
+	return "a test sandbox could not reach the stack at host.docker.internal:" + port + " (see above)", false
 }
 
 // dockerdTail shows the end of the dockerd log the sandbox left in work.
