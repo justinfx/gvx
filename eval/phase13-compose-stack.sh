@@ -26,10 +26,11 @@
 #   STACK_MEMORY    rungvx --memory for the whole sandbox (default 12g)
 #   STACK_DISK      size= of the docker data volume (default: rungvx default)
 #   STACK_TIMEOUT   seconds for each compose up --wait (default 600)
-#   STACK_HEALTH_INTERVAL  healthcheck interval for every service that has a
-#                   healthcheck, through an override file (default 1s, so the
-#                   up times measure startup, not Docker's 30 s default
-#                   interval); set to "none" to use the project's own
+#   STACK_HEALTH_INTERVAL  start_interval for every service that has a
+#                   healthcheck, with start_period 300s, through an override
+#                   file (default 1s; Docker's default interval is 30 s); set
+#                   to "none" to use the project's own. ready_* rows time
+#                   each HTTP port answering 200, independent of healthchecks
 #   STACK_WORK_DIR  where the work directory (docker data volume) goes; use a
 #                   local disk, since dockerd's writes go there (default SAFE_TMP)
 #   GVX_CACHE_DIR   rungvx layer cache; default: rungvx's own when
@@ -119,9 +120,11 @@ if [ "$HINT" != none ]; then
   # two spaces under services, "    healthcheck:" at four.
   hs=$($C config 2>/dev/null | awk "/^services:/ {f=1; next} /^[^ ]/ {f=0} f && /^  [^ ]/ {svc=\$1; sub(/:\$/, \"\", svc)} f && /^    healthcheck:/ {print svc}")
   O=/var/lib/docker/p13-override.yml
-  { echo "services:"; for h in $hs; do printf "  %s:\n    healthcheck:\n      interval: %s\n" "$h" "$HINT"; done; } >$O
+  # start_period: failures while starting do not count; start_interval:
+  # how often to check meanwhile. The steady interval is unchanged.
+  { echo "services:"; for h in $hs; do printf "  %s:\n    healthcheck:\n      start_period: 300s\n      start_interval: %s\n" "$h" "$HINT"; done; } >$O
   C="$C -f $O"
-  echo "healthcheck interval $HINT for: $(echo $hs)"
+  echo "healthcheck start_interval $HINT, start_period 300s for: $(echo $hs)"
 fi
 start pull; s=$(now); o=$($C pull -q 2>&1); rc=$?
 step pull $rc $(($(now)-s)) "$(echo "$o" | tail -3 | tr "\n" " " | cut -c1-200)"
@@ -133,6 +136,24 @@ for svc in $FIRST; do
 done
 start up_all; s=$(now); o=$(timeout $TMO $C up -d --wait 2>&1); rc=$?
 step up_all $rc $(($(now)-s)) "$(echo "$o" | tail -3 | tr "\n" " " | cut -c1-200)"
+# Our own readiness, independent of the project healthchecks: poll every
+# published port that answers HTTP until it returns 200, timed from the start
+# of up_all. Ports that never speak HTTP (debug, database) are skipped after
+# the first try.
+for id in $($C ps -q); do
+  n=$(docker inspect -f "{{.Name}}" "$id" | sed "s#^/p13-##; s#-1\$##")
+  docker port "$id" 2>/dev/null | grep -v "\[::\]" | while read -r cp _ hp; do
+    case "$cp" in 5005/*|5432/*|11211/*) continue ;; esac
+    port=${hp##*:}; t0=$(now)
+    while :; do
+      code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/actuator/health" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
+      [ "$code" = 0 ] || [ "$code" = 404 ] && code=$(wget -q -S -O /dev/null -T 2 "http://127.0.0.1:$port/" 2>&1 | awk "/^ *HTTP\// {c=\$2} END {print c+0}")
+      if [ "$code" = 200 ]; then step "ready_$n:${cp%/*}" 0 $(($(now)-s)) "HTTP 200"; break; fi
+      if [ $(($(now)-t0)) -gt "$TMO" ]; then step "ready_$n:${cp%/*}" 1 $(($(now)-s)) "last HTTP $code"; break; fi
+      sleep 0.5
+    done
+  done
+done
 
 docker stats --no-stream --format "{{.Name}} {{.MemUsage}}" >/tmp/stats 2>/dev/null
 for id in $($C ps -a -q); do
