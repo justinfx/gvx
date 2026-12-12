@@ -210,3 +210,10 @@ func TestParseIDsAndShim(t *testing.T) {
 		t.Fatal("parseIDs without the line should not be ok")
 	}
 }
+
+func TestShimsFirst(t *testing.T) {
+	got := strings.Join(shimsFirst([]string{"-e", "PATH=/a:/b", "-e", "X=1"}, []string{"/s"}), " ")
+	if got != "-e PATH=/s:/a:/b -e X=1" {
+		t.Fatalf("shimsFirst = %q", got)
+	}
+}

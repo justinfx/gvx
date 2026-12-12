@@ -264,11 +264,16 @@ func ephGvxArgs(e *Env, dir string) []string {
 		"--mount", "type=overlay,src="+c.EphTree+",dst="+c.EphTree+",driver=hostfs,symlinks=host,perms=host,scratch",
 		"--mount", "type=bind,src="+dir+",dst="+dir+",perms=host,symlinks=host",
 		"-w", dir)
+	var first []string
 	for _, s := range c.EphShims {
 		if src, dst, ok := strings.Cut(s, ":"); ok {
 			a = append(a, "--mount", "type=bind,src="+src+",dst="+dst+",readonly,perms=host,symlinks=host")
+			first = append(first, dst)
 		}
 	}
+	// Put the shim directories first on PATH, so a real copy of a tool
+	// earlier on the host PATH cannot win over its shim.
+	a = shimsFirst(a, first)
 	for _, kv := range c.EphEnv {
 		a = append(a, "-e", kv)
 	}
@@ -279,7 +284,7 @@ func ephGvxStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "eph", Title: "The same job in gvx", Short: "Same job in gvx",
-		What: "the same job in gvx, with no setuid helper and nothing prepared ahead of time.\n\n" + c.EphTree + " is a copy-on-write overlay of the real directory: the job sees the real files, and anything it writes is thrown away at exit. Everything else is the host, read only, through your own groups, with autofs mounting storage on first use. Only the working directory is writable on the host.\n\nThe job also reports your groups, the group its new file got, and which copy of a shimmed tool it finds on PATH.\n\nCompare the start time and what the job saw in the project directory with the current launcher.",
+		What: "the same job in gvx, with no setuid helper and nothing prepared ahead of time.\n\n" + c.EphTree + " is a copy-on-write overlay of the real directory: the job sees the real files, and anything it writes is thrown away at exit. Everything else is the host, read only, through your own groups, with autofs mounting storage on first use. Only the working directory is writable on the host.\n\nThe job also reports your groups, the group its new file got, and which copy of a shimmed tool it finds on PATH. Here the shim directories come first on PATH, so the shim wins over a real copy elsewhere on PATH; the current launcher could do the same.\n\nCompare the start time and what the job saw in the project directory with the current launcher.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			if !under(c.EphTree, c.MountRoots) {
 				return note("EPH_TREE %s is not under MOUNT_ROOTS, so gvx would not see the host around it.", c.EphTree)
@@ -340,6 +345,20 @@ func ephGvxStep(e *Env) *Step {
 			return ok("%s", bullets("No setuid helper, nothing prepared ahead of time:", items))
 		},
 	}
+}
+
+// shimsFirst rewrites the -e PATH=... argument so dirs come first.
+func shimsFirst(args, dirs []string) []string {
+	if len(dirs) == 0 {
+		return args
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-e" && strings.HasPrefix(args[i+1], "PATH=") {
+			args[i+1] = "PATH=" + strings.Join(dirs, ":") + ":" + strings.TrimPrefix(args[i+1], "PATH=")
+			return args
+		}
+	}
+	return append(args, "-e", "PATH="+strings.Join(dirs, ":")+":/usr/local/bin:/usr/bin:/bin")
 }
 
 // composeFile is a two-service stack: a web server with a healthcheck and a
