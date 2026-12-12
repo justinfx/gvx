@@ -17,7 +17,7 @@ import (
 const backendsWhat = "gvx on Linux can run a sandbox in two ways, called backends. Each is better at something:\n\n" +
 	"• systrap (the default): works on any Linux machine, including VMs and render nodes without /dev/kvm. It starts quicker, and is the better one for walking a large directory tree.\n" +
 	"• KVM: uses the CPU's virtualization support, so it needs /dev/kvm on a bare-metal machine. Each call the program makes into the kernel is cheaper, so it wins on jobs that make many of them: Python imports, builds, GPU training. It starts slower.\n\n" +
-	"Neither runs CPU-heavy code quite at host speed: in our tests it cost 1.0x to 1.5x the host, depending on the backend and the kind of work.\n\n" +
+	"Computation itself runs at the CPU's full speed. What costs more in a sandbox is talking to the kernel: signals, timers, and touching lots of new memory. CPU-heavy jobs measured 1.0x to 1.5x the host (a Python loop about 1.0x on systrap and 1.4x on KVM), and jobs that allocate a lot of fresh memory pay more.\n\n" +
 	"Pick one with --backend=systrap or --backend=kvm.\n\n" +
 	"The demos where the backend makes a difference run both, so you can see which one suits your job. The others use the default, systrap."
 
