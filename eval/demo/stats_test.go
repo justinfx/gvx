@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -140,5 +141,52 @@ func TestBullets(t *testing.T) {
 	}
 	if got := bullets("Startup:", []string{"systrap: 30 ms.", "kvm: 120 ms."}); got != "Startup:\n• systrap: 30 ms.\n• kvm: 120 ms." {
 		t.Errorf("two items: %q", got)
+	}
+}
+
+func TestParseEntries(t *testing.T) {
+	out := "noise\ndemo: /p/x has 12 entries: a b c\ndemo: wrote /p/x/m\n"
+	if got := parseEntries(out); got != 12 {
+		t.Fatalf("parseEntries = %d, want 12", got)
+	}
+	if got := parseEntries("bwrap: failed\n"); got != -1 {
+		t.Fatalf("parseEntries without a count = %d, want -1", got)
+	}
+}
+
+func TestPickCacheDir(t *testing.T) {
+	tmp := t.TempDir()
+	if got, _ := pickCacheDir("/set", "/local/c", "/home/u", tmp, "/nowrite"); got != "/set" {
+		t.Fatalf("site setting ignored: %s", got)
+	}
+	if got, _ := pickCacheDir("", "/local/c", "/home/u", tmp, "/nowrite"); got != "/local/c/gvx" {
+		t.Fatalf("XDG outside home ignored: %s", got)
+	}
+	got, err := pickCacheDir("", "/home/u/.cache", "/home/u", tmp, "/nowrite")
+	if err != nil || !strings.HasPrefix(got, mustReal(t, tmp)+"/gvx-demo-cache-") {
+		t.Fatalf("XDG in home should fall back to SAFE_TMP: %s %v", got, err)
+	}
+	if _, err := pickCacheDir("", "", "/home/u", "", ""); err == nil {
+		t.Fatal("no safe place should be an error, not the home dir")
+	}
+}
+
+func mustReal(t *testing.T, p string) string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestWithCache(t *testing.T) {
+	c := t.TempDir()
+	e := newEnv(&Config{GVX: "/b/rungvx", CacheDir: c})
+	got := strings.Join(e.withCache([]string{"/b/rungvx", "run", "img"}), " ")
+	if got != "/b/rungvx run -cache-dir "+c+" img" {
+		t.Fatalf("withCache = %q", got)
+	}
+	if got := strings.Join(e.withCache([]string{"stat", "run"}), " "); got != "stat run" {
+		t.Fatalf("non-gvx command changed: %q", got)
 	}
 }

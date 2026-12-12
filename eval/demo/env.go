@@ -45,6 +45,12 @@ type Env struct {
 
 	// Set by the project steps for the Docker comparison.
 	GroupDirReal string
+	cacheOnce    sync.Once
+	cacheDir     string
+	cacheErr     error
+
+	// Set by the ephemeral testing steps for the side by side result.
+	ephCurrent *ephRun
 }
 
 func newEnv(cfg *Config) *Env { return &Env{Cfg: cfg} }
@@ -134,6 +140,58 @@ func (e *Env) Cleanup() {
 	}
 }
 
+// CacheDir is where rungvx keeps image layers and named volumes for the
+// demo. Without a setting, rungvx would use ~/.cache/gvx, which is a network
+// home with a quota on many workstations. Order: GVX_CACHE_DIR from site.env;
+// XDG_CACHE_HOME/gvx when the user set it outside their home; else a
+// per-user directory under the realpath of SAFE_TMP. It is kept between runs
+// so later runs start warm.
+func (e *Env) CacheDir() (string, error) {
+	e.cacheOnce.Do(func() {
+		e.cacheDir, e.cacheErr = pickCacheDir(e.Cfg.CacheDir, os.Getenv("XDG_CACHE_HOME"), os.Getenv("HOME"), e.Cfg.SafeTmp, e.Cfg.NoWritePrefix)
+		if e.cacheErr == nil {
+			e.cacheErr = os.MkdirAll(e.cacheDir, 0o700)
+		}
+	})
+	return e.cacheDir, e.cacheErr
+}
+
+func pickCacheDir(set, xdg, home, safeTmp, noWrite string) (string, error) {
+	if set != "" {
+		return set, nil
+	}
+	if xdg != "" && filepath.IsAbs(xdg) && (home == "" || !under(xdg, []string{home})) {
+		return filepath.Join(xdg, "gvx"), nil
+	}
+	if safeTmp == "" || noWrite == "" {
+		return "", errors.New("set GVX_CACHE_DIR, or SAFE_TMP and NO_WRITE_PREFIX, in site.env: image layers must not go to the network home")
+	}
+	real, err := filepath.EvalSymlinks(safeTmp)
+	if err != nil {
+		return "", fmt.Errorf("SAFE_TMP: %w", err)
+	}
+	if err := checkWritable(real, noWrite); err != nil {
+		return "", err
+	}
+	return filepath.Join(real, "gvx-demo-cache-"+userName()), nil
+}
+
+// withCache adds -cache-dir to a rungvx run command line. If no safe cache
+// directory can be found it leaves args alone and the run fails visibly
+// with the reason instead of filling the home directory.
+func (e *Env) withCache(args []string) []string {
+	if len(args) < 2 || args[1] != "run" || (args[0] != e.Cfg.GVX && args[0] != e.Cfg.GVXGPU) {
+		return args
+	}
+	dir, err := e.CacheDir()
+	if err != nil {
+		// Refuse rather than fall back to ~/.cache.
+		return []string{"sh", "-c", "echo \"gvx-demo: $1\" >&2; exit 1", "sh", err.Error()}
+	}
+	out := append([]string{args[0], "run", "-cache-dir", dir}, args[2:]...)
+	return out
+}
+
 // noise lists output lines that only distract in a demo.
 var noise = []string{"rungvx: platform=", "gvx: warning: extension host devices"}
 
@@ -141,6 +199,7 @@ var noise = []string{"rungvx: platform=", "gvx: warning: extension host devices"
 // from /dev/null in its own process group, streams its output lines, and
 // returns them. Cancelling ctx kills the whole group.
 func (e *Env) Run(ctx context.Context, emit Emit, show bool, args ...string) (string, error) {
+	args = e.withCache(args)
 	if show {
 		emit(KindCmd, displayCommand(args, e.Cfg.EvalDir))
 	}
@@ -251,9 +310,12 @@ func displayCommand(args []string, evalDir string) string {
 			continue
 		case a == "--mount" && i+1 < len(args):
 			i++
-			src := strings.TrimPrefix(args[i], "type=bind,src=")
-			src, _, _ = strings.Cut(src, ",")
-			out = append(out, "--mount", src)
+			if src, ok := strings.CutPrefix(args[i], "type=bind,src="); ok {
+				src, _, _ = strings.Cut(src, ",")
+				out = append(out, "--mount", src)
+			} else {
+				out = append(out, "--mount", shellQuote(args[i]))
+			}
 			continue
 		case a == "-v" && i+1 < len(args):
 			i++

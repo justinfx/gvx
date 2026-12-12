@@ -18,6 +18,7 @@ import (
 // Start runs args in the background in its own process group. Cancelling
 // ctx, or calling the returned stop, kills the whole group.
 func (e *Env) Start(ctx context.Context, args ...string) (stop func(), pid int, err error) {
+	args = e.withCache(args)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard

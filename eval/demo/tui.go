@@ -45,6 +45,7 @@ var groupNames = map[string]string{
 	"perf":      "Performance",
 	"project":   "You on the project tree",
 	"gpu":       "GPU",
+	"eph":       "Ephemeral testing",
 }
 
 type line struct {

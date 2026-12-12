@@ -152,6 +152,7 @@ func allSteps(e *Env) []*Step {
 	steps = append(steps, projectSteps(e, gvx)...)
 	steps = append(steps, perfSteps(e)...)
 	steps = append(steps, gpuSteps(e)...)
+	steps = append(steps, ephSteps(e)...)
 	return steps
 }
 
