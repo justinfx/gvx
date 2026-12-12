@@ -258,11 +258,12 @@ func composeFile(image string) string {
 // stackScript runs inside the dind sandbox: dockerd, compose up, then it
 // reports the port and waits for the host to say stop.
 const stackScript = `export DOCKER_HOST=unix:///var/run/docker.sock
-(dockerd-entrypoint.sh dockerd $MIRROR >/tmp/dockerd.log 2>&1 &)
-i=0; until docker info >/dev/null 2>&1; do i=$((i+1)); if [ $i -gt 240 ]; then echo "demo: dockerd did not start"; tail -5 /tmp/dockerd.log; exit 1; fi; sleep 0.5; done
-echo "demo: dockerd ready"
+echo "demo: sandbox up, starting dockerd"
+(dockerd-entrypoint.sh dockerd $MIRROR >/work/dockerd.log 2>&1 &)
+i=0; until docker info >/dev/null 2>&1; do i=$((i+1)); if [ $i -gt 240 ]; then echo "demo: dockerd did not start in 2 minutes"; exit 1; fi; sleep 0.5; done
+echo "demo: dockerd ready, running compose up"
 cd /work || exit 1
-docker compose -p gvxdemo up -d --wait --quiet-pull 2>&1 | tail -4 | sed 's/^/demo: /'
+docker compose -p gvxdemo up -d --wait 2>&1 | sed 's/^/compose: /'
 docker compose -p gvxdemo port web 8080 >/work/port.tmp && mv /work/port.tmp /work/port
 i=0; until docker compose -p gvxdemo logs --no-log-prefix client 2>/dev/null | grep -q client-reached; do i=$((i+1)); [ $i -gt 40 ] && break; sleep 0.25; done
 docker compose -p gvxdemo logs --no-log-prefix client 2>&1 | head -3 | sed 's/^/demo: client: /'
@@ -274,7 +275,7 @@ func ephStackStep(e *Env) *Step {
 	c := e.Cfg
 	return &Step{
 		Group: "eph", Title: "Its service stack, with no Docker on the host", Short: "Service stack, no Docker",
-		What: "the tests also need a stack of services started with docker compose. Here a real dockerd, the docker CLI and compose run inside one gvx sandbox, so the host needs no Docker install and no daemon.\n\nThe stack is small: a web server with a healthcheck, and a client that waits for it to be healthy and reaches it by service name. The compose file is unchanged from what Docker would run. The port compose picks is published on the host's 127.0.0.1, and the host fetches the page.\n\nThe Docker data lives in a disk image in the demo's scratch directory and image layers in the demo cache, never in your home directory. Each run starts with empty Docker data, so it includes the image pulls.",
+		What: "the tests also need a stack of services started with docker compose. Here a real dockerd, the docker CLI and compose run inside one gvx sandbox, so the host needs no Docker install and no daemon.\n\nThe stack is small: a web server with a healthcheck, and a client that waits for it to be healthy and reaches it by service name. The compose file is unchanged from what Docker would run. The port compose picks is published on the host's 127.0.0.1, and the host fetches the page.\n\nThe Docker data lives in a disk image in the demo's scratch directory and image layers in the demo cache, never in your home directory. Each run starts with empty Docker data, so it includes the image pulls. The first run also fills the gvx image cache with the dind image, which can take minutes.",
 		Run: func(ctx context.Context, emit Emit) Result {
 			dir, err := e.Scratch()
 			if err != nil {
@@ -307,8 +308,13 @@ func ephStackStep(e *Env) *Step {
 			done := make(chan error, 1)
 			go func() {
 				_, err := e.Run(ctx, func(k LineKind, t string) {
-					if strings.HasPrefix(t, "demo: ") || strings.Contains(t, "auto-published") || strings.Contains(t, "unpublished") {
+					switch {
+					case strings.HasPrefix(t, "demo: "), strings.HasPrefix(t, "compose: "),
+						strings.Contains(t, "auto-published"), strings.Contains(t, "unpublished"):
 						emit(KindOut, t)
+					default:
+						// gvx image pull progress and other chatter: show the latest line only.
+						emit(KindStatus, fmt.Sprintf("%s  %s", fmtDur(time.Since(start)), t))
 					}
 				}, false, args...)
 				done <- err
@@ -326,20 +332,21 @@ func ephStackStep(e *Env) *Step {
 			for port == "" {
 				select {
 				case err := <-done:
+					dockerdTail(emit, work)
 					return note("the sandbox exited before the stack was up: %v.", err)
 				case <-ctx.Done():
 					<-done
 					return note("stopped.")
 				case <-time.After(500 * time.Millisecond):
 				}
-				emit(KindStatus, fmt.Sprintf("waiting for dockerd and compose: %s", fmtDur(time.Since(start))))
 				if b, err := os.ReadFile(filepath.Join(work, "port")); err == nil {
 					s := strings.TrimSpace(string(b))
 					port = s[strings.LastIndexByte(s, ':')+1:]
 				}
 				if time.Since(start) > 5*time.Minute {
 					stopStack()
-					return note("the stack was not up within 5 minutes.")
+					dockerdTail(emit, work)
+					return note("the stack was not up within 5 minutes (dockerd log above).")
 				}
 			}
 			defer stopStack()
@@ -368,5 +375,22 @@ func ephStackStep(e *Env) *Step {
 			}
 			return note("nothing answered on 127.0.0.1:%s.", port)
 		},
+	}
+}
+
+// dockerdTail shows the end of the dockerd log the sandbox left in work.
+func dockerdTail(emit Emit, work string) {
+	b, err := os.ReadFile(filepath.Join(work, "dockerd.log"))
+	if err != nil {
+		emit(KindSay, "No dockerd log: dockerd never started (the sandbox may still have been pulling its image).")
+		return
+	}
+	l := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(l) > 8 {
+		l = l[len(l)-8:]
+	}
+	emit(KindSay, "Last lines of the dockerd log:")
+	for _, x := range l {
+		emit(KindOut, "  "+x)
 	}
 }
