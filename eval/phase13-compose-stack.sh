@@ -26,6 +26,8 @@
 #   STACK_MEMORY    rungvx --memory for the whole sandbox (default 12g)
 #   STACK_DISK      size= of the docker data volume (default: rungvx default)
 #   STACK_TIMEOUT   seconds for each compose up --wait (default 600)
+#   STACK_WORK_DIR  where the work directory (docker data volume) goes; use a
+#                   local disk, since dockerd's writes go there (default SAFE_TMP)
 #   GVX_CACHE_DIR   rungvx layer cache; default: rungvx's own when
 #                   XDG_CACHE_HOME is outside $HOME, else under SAFE_TMP
 #
@@ -56,7 +58,12 @@ STACK_TIMEOUT=${STACK_TIMEOUT:-600}
 
 SAFE_REAL=$(realpath -e "$SAFE_TMP") || { echo "FATAL: $SAFE_TMP missing"; exit 1; }
 case "$SAFE_REAL" in "$NO_WRITE_PREFIX"|"$NO_WRITE_PREFIX"/*) echo "FATAL: SAFE_TMP resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
-WD=$(mktemp -d "$SAFE_REAL/p13-$(id -un)-$(hostname -s)-XXXX") || exit 1
+BASE=$SAFE_REAL
+if [ -n "${STACK_WORK_DIR:-}" ]; then
+  BASE=$(realpath -e "$STACK_WORK_DIR") || { echo "FATAL: STACK_WORK_DIR $STACK_WORK_DIR missing"; exit 1; }
+  case "$BASE" in "$NO_WRITE_PREFIX"|"$NO_WRITE_PREFIX"/*) echo "FATAL: STACK_WORK_DIR resolves inside $NO_WRITE_PREFIX"; exit 1 ;; esac
+fi
+WD=$(mktemp -d "$BASE/p13-$(id -un)-$(hostname -s)-XXXX") || exit 1
 mkdir "$WD/out"
 
 # Layer cache: never the network home.
@@ -79,6 +86,7 @@ fi
 cleanup() { rm -rf -- "$WD"; }
 trap cleanup EXIT
 
+echo "work=$WD ($(df -PT "$WD" | awk 'NR==2 {print $2}'))"
 echo "dind_image=$DIND_IMAGE compose=$STACK_COMPOSE memory=$STACK_MEMORY disk=${STACK_DISK:-default} first=${STACK_FIRST:-none} profiles=${STACK_PROFILES:-none} cache=${CACHE[1]:-rungvx default}"
 "$GVX" version </dev/null | head -1
 echo "host: $(nproc) cpus, $(awk '/MemAvailable/ {printf "%.1f GiB available", $2/1048576}' /proc/meminfo)"
@@ -87,13 +95,14 @@ echo "host: $(nproc) cpus, $(awk '/MemAvailable/ {printf "%.1f GiB available", $
 # dind entrypoint mounts a tmpfs over /tmp.
 INNER='
 now() { date +%s; }
+start() { echo "starting $1 at $(date +%T)"; }
 step() { printf "S\t%s\t%s\t%s\t%s\n" "$1" "$2" "$3" "$4"; }
 export DOCKER_HOST=unix:///var/run/docker.sock
 C="docker compose -p p13 -f /stack/$CFILE"
 [ -n "${ENVFILE:-}" ] && C="$C --env-file $ENVFILE"
 for p in $PROFILES; do C="$C --profile $p"; done
 
-s=$(now)
+start dockerd; s=$(now)
 (dockerd-entrypoint.sh dockerd $MIRROR >/var/lib/docker/dockerd.log 2>&1 &)
 i=0; until docker info >/dev/null 2>&1; do
   i=$((i+1)); if [ $i -gt 240 ]; then step dockerd 1 $(($(now)-s)) "no answer"; tail -20 /var/lib/docker/dockerd.log; exit 1; fi; sleep 0.5
@@ -101,15 +110,15 @@ done
 step dockerd 0 $(($(now)-s)) "$(docker info --format "{{.Driver}} {{.ServerVersion}} cgroup{{.CgroupVersion}}")"
 
 cd /stack
-s=$(now); o=$($C pull -q 2>&1); rc=$?
+start pull; s=$(now); o=$($C pull -q 2>&1); rc=$?
 step pull $rc $(($(now)-s)) "$(echo "$o" | tail -3 | tr "\n" " " | cut -c1-200)"
 docker image ls --format "{{.Repository}}:{{.Tag}} {{.Size}}" | sed "s/^/image /"
 
 for svc in $FIRST; do
-  s=$(now); o=$(timeout $TMO $C up -d --wait "$svc" 2>&1); rc=$?
+  start "up_$svc"; s=$(now); o=$(timeout $TMO $C up -d --wait "$svc" 2>&1); rc=$?
   step "up_$svc" $rc $(($(now)-s)) "$(echo "$o" | tail -2 | tr "\n" " " | cut -c1-200)"
 done
-s=$(now); o=$(timeout $TMO $C up -d --wait 2>&1); rc=$?
+start up_all; s=$(now); o=$(timeout $TMO $C up -d --wait 2>&1); rc=$?
 step up_all $rc $(($(now)-s)) "$(echo "$o" | tail -3 | tr "\n" " " | cut -c1-200)"
 
 docker stats --no-stream --format "{{.Name}} {{.MemUsage}}" >/tmp/stats 2>/dev/null
@@ -129,7 +138,7 @@ for id in $($C ps -a -q); do
   fi
 done
 
-s=$(now); $C down -t 5 >/dev/null 2>&1; step down $? $(($(now)-s)) ""
+start down; s=$(now); $C down -t 5 >/dev/null 2>&1; step down $? $(($(now)-s)) ""
 '
 
 MIRROR=
