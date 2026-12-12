@@ -180,7 +180,7 @@ func pickCacheDir(set, xdg, home, safeTmp, noWrite string) (string, error) {
 // directory can be found it leaves args alone and the run fails visibly
 // with the reason instead of filling the home directory.
 func (e *Env) withCache(args []string) []string {
-	if len(args) < 2 || args[1] != "run" || (args[0] != e.Cfg.GVX && args[0] != e.Cfg.GVXGPU) {
+	if len(args) < 2 || (args[1] != "run" && args[1] != "pull") || (args[0] != e.Cfg.GVX && args[0] != e.Cfg.GVXGPU) {
 		return args
 	}
 	dir, err := e.CacheDir()
@@ -188,7 +188,7 @@ func (e *Env) withCache(args []string) []string {
 		// Refuse rather than fall back to ~/.cache.
 		return []string{"sh", "-c", "echo \"gvx-demo: $1\" >&2; exit 1", "sh", err.Error()}
 	}
-	out := append([]string{args[0], "run", "-cache-dir", dir}, args[2:]...)
+	out := append([]string{args[0], args[1], "-cache-dir", dir}, args[2:]...)
 	return out
 }
 

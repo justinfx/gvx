@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -303,18 +304,54 @@ func ephStackStep(e *Env) *Step {
 				c.DindImage, "sh", "-c", stackScript}
 			show := append(append([]string{}, args[:len(args)-1]...), "<start dockerd, compose up, wait>")
 			emit(KindSay, "")
-			emit(KindCmd, displayCommand(e.withCache(show), c.EvalDir)+"   (in the background)")
 			start := time.Now()
+			// A ticker keeps the elapsed time visible: rungvx prints nothing
+			// while it pulls, and dockerd and compose can be quiet for a while.
+			var smu sync.Mutex
+			stage := "pulling the dind image into the gvx cache"
+			setStage := func(s string) { smu.Lock(); stage = s; smu.Unlock() }
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			go func() {
+				for range tick.C {
+					if ctx.Err() != nil {
+						return
+					}
+					smu.Lock()
+					s := stage
+					smu.Unlock()
+					emit(KindStatus, fmt.Sprintf("%s: %s", s, fmtDur(time.Since(start))))
+				}
+			}()
+			pull := []string{c.GVX, "pull", c.DindImage}
+			emit(KindCmd, displayCommand(e.withCache(pull), c.EvalDir))
+			if out, err := e.Run(ctx, emit, false, pull...); err != nil {
+				if ctx.Err() != nil {
+					return note("stopped.")
+				}
+				emit(KindOut, lastLine(out))
+				return note("rungvx could not pull %s.", c.DindImage)
+			}
+			emit(KindOut, fmt.Sprintf("pulled in %s", fmtDur(time.Since(start))))
+			setStage("starting the sandbox")
+			emit(KindCmd, displayCommand(e.withCache(show), c.EvalDir)+"   (in the background)")
 			done := make(chan error, 1)
 			go func() {
 				_, err := e.Run(ctx, func(k LineKind, t string) {
 					switch {
-					case strings.HasPrefix(t, "demo: "), strings.HasPrefix(t, "compose: "),
+					case strings.HasPrefix(t, "demo: "):
+						emit(KindOut, t)
+						switch {
+						case strings.Contains(t, "starting dockerd"):
+							setStage("starting dockerd")
+						case strings.Contains(t, "compose up"):
+							setStage("compose up (pulls the service images)")
+						}
+					case strings.HasPrefix(t, "compose: "),
 						strings.Contains(t, "auto-published"), strings.Contains(t, "unpublished"):
 						emit(KindOut, t)
 					default:
-						// gvx image pull progress and other chatter: show the latest line only.
-						emit(KindStatus, fmt.Sprintf("%s  %s", fmtDur(time.Since(start)), t))
+						setStage(t)
 					}
 				}, false, args...)
 				done <- err
