@@ -15,7 +15,7 @@ import (
 // everywhere; KVM needs /dev/kvm on bare metal. Since v0.36 --backend=auto
 // picks systrap on Linux, so KVM is only used when asked for.
 const backendsWhat = "gvx on Linux can run a sandbox in two ways, called backends. Each is better at something:\n\n" +
-	"• systrap (the default): works on any Linux machine, including VMs and render nodes without /dev/kvm. It starts quicker, and is the better one for read-only file scanning such as walking a large tree.\n" +
+	"• systrap (the default): works on any Linux machine, including VMs and render nodes without /dev/kvm. It starts quicker, and is the better one for walking a large directory tree.\n" +
 	"• KVM: uses the CPU's virtualization support, so it needs /dev/kvm on a bare-metal machine. Each call the program makes into the kernel is cheaper, so it wins on jobs that make many of them: Python imports, builds, GPU training. It starts slower.\n\n" +
 	"Neither runs CPU-heavy code quite at host speed: in our tests it cost 1.0x to 1.5x the host, depending on the backend and the kind of work.\n\n" +
 	"Pick one with --backend=systrap or --backend=kvm.\n\n" +
