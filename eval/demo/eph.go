@@ -127,11 +127,11 @@ func idItems(r ephRun, hostGroups int, tool, dst string) []string {
 	if tool != "" {
 		switch {
 		case r.shim == "" || r.shim == "nothing":
-			items = append(items, tool+" not found on PATH")
+			items = append(items, "inside the sandbox, "+tool+" is not on PATH")
 		case strings.HasPrefix(r.shim, strings.TrimSuffix(dst, "/")+"/"):
-			items = append(items, tool+" resolves to the shim ("+r.shim+")")
+			items = append(items, "inside the sandbox, "+tool+" runs the shim: "+r.shim+" is the shim mounted over the host's "+dst)
 		default:
-			items = append(items, tool+" resolves to "+r.shim+", not the shim")
+			items = append(items, "inside the sandbox, "+tool+" runs the real host tool "+r.shim+" (no shim covers that directory), not the shim mounted over "+dst)
 		}
 	}
 	return items

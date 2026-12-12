@@ -198,12 +198,12 @@ func TestParseIDsAndShim(t *testing.T) {
 		t.Fatalf("parseIDs = %+v", r.ids)
 	}
 	got := strings.Join(idItems(r, 298, "wtX", "/vol/bin"), " | ")
-	want := "294 of your 298 groups keep their ids; the other 4 show as nobody (65534) | new files get your primary group (1032) | wtX resolves to the shim (/vol/bin/wtX)"
+	want := "294 of your 298 groups keep their ids; the other 4 show as nobody (65534) | new files get your primary group (1032) | inside the sandbox, wtX runs the shim: /vol/bin/wtX is the shim mounted over the host's /vol/bin"
 	if got != want {
 		t.Fatalf("idItems =\n%s\nwant\n%s", got, want)
 	}
 	r.shim = "/other/bin/wtX"
-	if got := idItems(r, 298, "wtX", "/vol/bin"); got[len(got)-1] != "wtX resolves to /other/bin/wtX, not the shim" {
+	if got := idItems(r, 298, "wtX", "/vol/bin"); got[len(got)-1] != "inside the sandbox, wtX runs the real host tool /other/bin/wtX (no shim covers that directory), not the shim mounted over /vol/bin" {
 		t.Fatalf("not-shim case: %q", got[len(got)-1])
 	}
 	if parseIDs("bwrap: error\n").ok {
