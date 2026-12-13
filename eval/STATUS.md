@@ -341,3 +341,10 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 
 - Before drafting PRs, find whether any gvx-side change can narrow the gaps win 1 and win 2 leave: torch import (about 1 s beyond win 1), tree walks (3.2x / 6x), cold go build.
 - `eval/phase15-profile.sh`: per workload (torch, walk, gobuild) and backend, timed runs, the Sentry syscall trace (`GVX_STRACE=1`) summarized per syscall, a Go CPU profile of rungvx (`GVX_CPUPROFILE`, branch `rungvx-cpuprofile`), and host `strace -c` when installed. Not yet run.
+- phase15 run (5f023928 script, f1af472d build), measured. In-guest strace skipped (no strace in the image); CPU profiles worked.
+  - Times (in-guest): torch host 2.3 s, KVM 3.7 s, systrap 6.3 s; warm walk of 14,629 entries host 70 ms, systrap 320 ms, KVM 610 ms; cold go build host 2.4 s, KVM 4.5 s, systrap 6.1 s.
+  - Win 1 shows in every workload: chunkcache `Translate` -> `pread` is 0.5 s (torch, systrap), 0.9 s (torch, KVM) and 0.7 s (go build, systrap) of profile time. Go build gains from win 1 too (toolchain binaries come from a bind mount).
+  - Walk: one host `statx` per entry from `lookupInStat`, about 21 us per entry on systrap and 41 us on KVM vs 5 us on the host. Inference: Sentry host syscalls cost more under KVM (exit from guest mode). No gvx-side fix found beyond what the lookup cache already does.
+  - KVM burns 2.7 (torch) to 4 (go build) cores of profile time per wall second, mostly Go scheduler wakeups (`futex`, `osyield`, `startm`/`wakep`) and `vCPU.notify`. Inference: CPU cost more than wall time; a GOMAXPROCS cap on rungvx is a cheap experiment.
+  - systrap: about a third of profile time in the platform switch (`Switch`, `waitOnState`), upstream design.
+  - pgalloc `releaserMain` -> `fallocate` decommit is 0.5 s on torch, systrap, in a background goroutine (inference: little wall impact).
