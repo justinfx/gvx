@@ -512,9 +512,11 @@ printf "R\t%s\t%s\tgo_build_cold_ms\t%d\t\n" "$C" "$L" $(( (e - s) / 1000000 ));
     for c in $CASES; do
       for v in off on; do
         SENV=(env -u GODEBUG GVX_HUGEPAGES=$v)
+        SAMPLE=0  # the sampler adds about 200 ms to a 40 ms start
         for ((i = 1; i <= STARTS; i++)); do
           rec hugepages "$c" "$v-start" gv "$c" "$IMAGE" /bin/true
-        done 2>&1 | grep -v $'\trc\t0\t' | grep -v $'\tmaps_\|_max_mb\t'
+        done 2>&1 | grep -v $'\trc\t0\t'
+        SAMPLE=1
         hp_rec "$c" "$v" gv "$c" "${MNT[@]}" "$IMAGE" "$B" alloc "$c" "$v" "$SIZE_MB"
         hp_rec "$c" "$v-spawn" gv "$c" "${MNT[@]}" "$IMAGE" "$B" spawn "$c" "$v" "$SPAWNS"
         if [ -n "${GO_BIN:-}" ] && [ -n "${TOOL_MOUNT:-}" ]; then

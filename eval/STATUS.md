@@ -316,3 +316,4 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Experiments 1 and 2, measured: Sentry and guest asyncpreemptoff changed results by under 6% with mixed signs; the host baseline moved by the same amount. Dropped.
 - Cold go build: host 2.5 s, KVM 4.5 s, systrap 6.2 s.
 - Torch sandbox rows failed (work dir mounted without perms=host); fixed in 730dec90, rerun pending with the hugepages A/B.
+- Torch (phase14b, measured): import takes 1.87 s on the host, 3.3 s on KVM (1.75x) and 3.75 s on systrap (2.0x). The second import in the same sandbox is no faster, matching the per-fault cost above. Estimate (inference): about 197 MiB of .so pages touched is about 3150 chunks at about 140 us, or about 0.45 s, roughly a third of the KVM gap and a quarter of the systrap gap.
