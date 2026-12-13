@@ -148,13 +148,19 @@ for w in $WORKLOADS; do
   # GOMAXPROCS for rungvx (the Sentry's Go runtime, not the guest). CPU is the
   # user+system time of rungvx and its waited children from bash's time; on
   # systrap the stub processes are not waited for, so its CPU column is low.
+  # The host row is the same workload outside the sandbox, as the CPU baseline.
   sec "$w: GOMAXPROCS (in-guest ms, rungvx wall s, rungvx CPU s, CPU/wall)"
   pf=$WD/procs-$w.txt; : >"$pf"
   for ((r = 1; r <= REPS; r++)); do
-    for c in $CASES; do
+    for c in host $CASES; do
       for p in ${P15_PROCS:-default 8 4 2}; do
-        pe=(); [ "$p" = default ] || pe=(GOMAXPROCS="$p")
-        t=$( { TIMEFORMAT='T %R %U %S'; time gv "$c" "$w" ${pe[@]+"${pe[@]}"} >"$WD/po" 2>&1; } 2>&1 | grep '^T ' )
+        if [ "$c" = host ]; then
+          [ "$p" = default ] || continue
+          t=$( { TIMEFORMAT='T %R %U %S'; time hostrun "$w" >"$WD/po" 2>&1; } 2>&1 | grep '^T ' )
+        else
+          pe=(); [ "$p" = default ] || pe=(GOMAXPROCS="$p")
+          t=$( { TIMEFORMAT='T %R %U %S'; time gv "$c" "$w" ${pe[@]+"${pe[@]}"} >"$WD/po" 2>&1; } 2>&1 | grep '^T ' )
+        fi
         ms=$(grep '^R ' "$WD/po" | awk '{print $3}')
         read -r _ wall u s <<<"$t"
         cpu=$(awk -v u="$u" -v s="$s" 'BEGIN{printf "%.2f", u + s}')
