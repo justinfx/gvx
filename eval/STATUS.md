@@ -329,3 +329,9 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Reading (inference): once 2 MiB blocks were free, huge pages took KVM alloc to host speed (2.5x faster) and cold go build 12 to 15% faster. Until then, faults stalled in direct compaction on a host up 94 days, up to 3.4x slower. That stall is why runsc declines `defrag=madvise`; the gvx auto policy matches.
 - The RssShmem memory figures are not comparable between on and off on systrap (huge mappings count as resident in the stubs); go build shmem rose about 15%.
 - Next: rerun with `defrag=defer` (background compaction only, falls back to small pages, no stall), under which the auto policy turns huge pages on.
+- `defrag=defer` rerun (phase14d), measured, every rep consistent:
+  - 1 GiB alloc: systrap 1.21 s -> 0.24 s, KVM 1.23 s -> 0.22 s (host, small pages: 0.44 s). Huge pages used: about 910 MiB per run.
+  - Cold go build: systrap 4.62 -> 4.04 s (-12%), KVM 4.27 -> 3.52 s (-18%; reps 3.36, 4.41, 3.52).
+  - Program start and spawn: no change. Go build shmem on KVM +3%; systrap figures noisy.
+  - No stalls in any rep. Caveat (inference): earlier runs had just compacted memory; on a fragmented host `defer` falls back to small pages, so the gain shrinks but does not turn into a stall.
+- Under `advise` + `defer` the gvx auto policy turns huge pages on, so these numbers are what the patch ships. Ask to IT: `shmem_enabled=advise`, `defrag=defer`.
