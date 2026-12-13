@@ -122,6 +122,15 @@ HAVE_STRACE=0; command -v strace >/dev/null && HAVE_STRACE=1
 echo "host strace: $([ $HAVE_STRACE = 1 ] && echo yes || echo 'no (host syscall tables skipped)')"
 [ -n "$KEEP" ] && echo "keeping raw files in $KEEP"
 
+sec "preflight: trace and profile on /bin/true"
+for c in $CASES; do
+  o=$(env GVX_STRACE=1 GVX_CPUPROFILE="$WD/pre-$c" "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1)
+  printf '  %-7s rc=%s output_lines=%s trace_lines=%s profile=%s\n' "$c" "$?" "$(printf '%s\n' "$o" | wc -l)" \
+    "$(printf '%s\n' "$o" | grep -c ' X [a-z_0-9]*(')" "$(cd "$WD" && ls -l pre-"$c".* 2>/dev/null | awk '{printf "%s:%sB ", $NF, $5}')"
+  printf '%s\n' "$o" | head -n 5 | sed 's/^/  | /'
+done
+[ "${P15_PREFLIGHT_ONLY:-0}" = 1 ] && exit 0
+
 for w in $WORKLOADS; do
   if [ "$w" = gobuild ] && { [ -z "${GO_BIN:-}" ] || [ -z "${TOOL_MOUNT:-}" ]; }; then
     sec "$w: skipped (set GO_BIN and TOOL_MOUNT, as for phase5)"; continue
@@ -140,16 +149,21 @@ for w in $WORKLOADS; do
     sec "$w on $c: Sentry syscall trace (GVX_STRACE=1)"
     f=$WD/strace-$w-$c.log
     gv "$c" "$w" GVX_STRACE=1 >"$f" 2>&1
-    echo "  traced run: $(grep '^R ' "$f" | cut -d' ' -f3-) ms"
+    echo "  traced run: $(grep '^R ' "$f" | cut -d' ' -f3-) ms; $(wc -l <"$f") output lines"
     strace_table "$f"
+    if ! grep -q ' X [a-z_0-9]*(' "$f"; then
+      echo "  no trace lines; first output lines:"; grep -v '^R ' "$f" | head -n 8 | sed 's/^/  | /'
+    fi
     [ -n "$KEEP" ] && gzip -c "$f" >"$KEEP/strace-$w-$c.log.gz"
 
     sec "$w on $c: Sentry CPU profile (GVX_CPUPROFILE)"
     p=$WD/prof-$w-$c
-    gv "$c" "$w" GVX_CPUPROFILE="$p" 2>&1 | grep '^R ' | sed 's/^R ms /  profiled run: /; s/$/ ms/'
-    pf=$(ls -S "$p".* 2>/dev/null | head -n 1)
+    gv "$c" "$w" GVX_CPUPROFILE="$p" >"$p.out" 2>&1
+    grep '^R ' "$p.out" | sed 's/^R ms /  profiled run: /; s/$/ ms/'
+    pf=$(ls -S "$p".[0-9]* 2>/dev/null | head -n 1)
     if [ -z "$pf" ] || [ ! -s "$pf" ]; then
-      echo "  no profile written: rebuild rungvx from eval (needs branch rungvx-cpuprofile)"
+      echo "  no usable profile; files: $(cd "$WD" && ls -l "$(basename "$p")".[0-9]* 2>/dev/null | awk '{print $NF" "$5" bytes"}' | tr '\n' ' ')"
+      grep -v '^R ' "$p.out" | head -n 8 | sed 's/^/  | /'
     else
       echo "  -- flat"
       go tool pprof -top -nodecount="$TOP" "$pf" 2>/dev/null | sed 's/^/  /'
