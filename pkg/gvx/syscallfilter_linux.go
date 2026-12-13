@@ -17,9 +17,9 @@
 package gvx
 
 import (
-	"os"
 	"fmt"
 	"math"
+	"os"
 	"sync"
 
 	"z.gfire.dev/gvx/internal/xsys/unix"
