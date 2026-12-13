@@ -17,6 +17,7 @@
 package gvx
 
 import (
+	"os"
 	"fmt"
 	"math"
 	"sync"
@@ -147,6 +148,9 @@ func (s *Sandbox) syscallFilterWithMapsFD(mapsFD int) func() error {
 			// The C library of a cgo build creates threads with clone3 or with
 			// its own clone flags.
 			CgoEnabled: cgoBuild,
+			// rungvx GVX_CPUPROFILE runs the Go CPU profiler, whose timers
+			// the filter must allow, as runsc --profile does.
+			ProfileEnable: os.Getenv("GVX_CPUPROFILE") != "",
 		}
 		gpuRules := s.gpuSeccomp(&opt)
 		rules, denyRules := config.Rules(opt)
