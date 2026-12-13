@@ -44,7 +44,9 @@
 #   S step rc s detail       one per step (seconds; total in ms from the host)
 #   P service state health mem          from ps and stats
 #   U service port http_code            fetch of each published port
-# plus "log <service>:" blocks for unhealthy services.
+#   X service state          exit code, OOM kill, restarts, times, error
+# plus the last health checks and "log <service>:" (60 lines) for any
+# service that is not running or not healthy.
 
 set -u
 
@@ -180,7 +182,9 @@ for id in $($C ps -a -q); do
     printf "U\t%s\t%s\t%s\n" "$n" "$cp->$port" "$code"
   done
   if [ "$st" != running ] || { [ "$h" != healthy ] && [ "$h" != none ]; }; then
-    echo "log $n:"; docker logs --tail 15 "$id" 2>&1 | cut -c1-220 | sed "s/^/  /"
+    printf "X\t%s\t%s\n" "$n" "$(docker inspect -f "exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} error={{.State.Error}}" "$id")"
+    docker inspect -f "{{if .State.Health}}{{range .State.Health.Log}}{{.ExitCode}} {{.Output}}|{{end}}{{end}}" "$id" | tr "|" "\n" | tail -3 | cut -c1-220 | sed "s/^/  health: /"
+    echo "log $n:"; docker logs --tail 60 "$id" 2>&1 | cut -c1-220 | sed "s/^/  /"
   fi
 done
 
