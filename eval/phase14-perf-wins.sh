@@ -422,11 +422,14 @@ EOF
     ENVM+=(-e HOME=/tmp -e "USER=${USER:-$(id -un)}" -e "LOGNAME=${LOGNAME:-$(id -un)}")
     echo "mounts: ${TOPS[*]}"
     "$PYH" "$WD/imp.py" prime prime >/dev/null 2>&1
-    TWICE='"$1" "$2" "$3" import1; "$1" "$2" "$3" import2'
+    # The source goes in with -c, so the guest never opens a file from the
+    # work dir (under a host mount without perms=host it is unreadable).
+    IMP=$(cat "$WD/imp.py")
+    TWICE='"$1" -c "$2" "$3" import1; "$1" -c "$2" "$3" import2'
     for ((r = 1; r <= REPS; r++)); do
-      rec torch host imports bash -c "$TWICE" sh "$PYH" "$WD/imp.py" host
+      rec torch host imports bash -c "$TWICE" sh "$PYH" "$IMP" host
       for c in $CASES; do
-        rec torch "$c" imports gv "$c" "${ENVM[@]}" --mount "type=bind,src=$WD,dst=$WD,readonly,perms=host" "$IMAGE" sh -c "$TWICE" sh "$PYH" "$WD/imp.py" "$c"
+        rec torch "$c" imports gv "$c" "${ENVM[@]}" "$IMAGE" sh -c "$TWICE" sh "$PYH" "$IMP" "$c"
       done
     done
   else
