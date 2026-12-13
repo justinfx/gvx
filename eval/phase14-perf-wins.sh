@@ -553,7 +553,7 @@ if has sysfs; then
   sh=$(awk -F'\t' '$2=="sysfs" && $5=="shmem_enabled"{print $6}' "$RES")
   df=$(awk -F'\t' '$2=="sysfs" && $5=="defrag"{print $6}' "$RES")
   case $sh in
-    advise|within_size|always|force) echo "WIN 2 possible: shmem_enabled=$sh, defrag=$df. Port the runsc huge page block, then rerun phase12." ;;
+    advise|within_size|always|force) echo "WIN 2 possible: shmem_enabled=$sh, defrag=$df. With defrag madvise or defer+madvise, huge page faults may stall in direct compaction; compare per rep in the hugepages section." ;;
     *) echo "WIN 2 blocked on this host: shmem_enabled=$sh (needs advise or better, an admin setting), defrag=$df." ;;
   esac
 fi

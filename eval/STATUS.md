@@ -317,3 +317,15 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Cold go build: host 2.5 s, KVM 4.5 s, systrap 6.2 s.
 - Torch sandbox rows failed (work dir mounted without perms=host); fixed in 730dec90, rerun pending with the hugepages A/B.
 - Torch (phase14b, measured): import takes 1.87 s on the host, 3.3 s on KVM (1.75x) and 3.75 s on systrap (2.0x). The second import in the same sandbox is no faster, matching the per-fault cost above. Estimate (inference): about 197 MiB of .so pages touched is about 3150 chunks at about 140 us, or about 0.45 s, roughly a third of the KVM gap and a quarter of the systrap gap.
+
+### Huge pages A/B (2026-12-13, gvx-hugepages 7b2c45c5, GVX_HUGEPAGES=on)
+
+- Control (`shmem_enabled=never`), measured: on and off match, 0 MiB of shmem huge pages.
+- With `shmem_enabled=advise`, `defrag=madvise`, measured per rep (off was about 1.1 to 1.3 s every rep):
+  - 1 GiB alloc, systrap on: 4.2 s, 3.6 s, 0.9 s; huge pages 54, 316, 960 MiB.
+  - 1 GiB alloc, KVM on: 3.3 s, 2.3 s, 0.5 s (host 0.44 s); huge pages 228, 632, 950 MiB.
+  - Cold go build on: systrap 5.2, 4.0, 4.0 s vs off about 4.55 s; KVM 4.2, 3.6, 3.6 s vs off 4.2 to 5.0 s.
+  - Program start and spawn: no change.
+- Reading (inference): once 2 MiB blocks were free, huge pages took KVM alloc to host speed (2.5x faster) and cold go build 12 to 15% faster. Until then, faults stalled in direct compaction on a host up 94 days, up to 3.4x slower. That stall is why runsc declines `defrag=madvise`; the gvx auto policy matches.
+- The RssShmem memory figures are not comparable between on and off on systrap (huge mappings count as resident in the stubs); go build shmem rose about 15%.
+- Next: rerun with `defrag=defer` (background compaction only, falls back to small pages, no stall), under which the auto policy turns huge pages on.
