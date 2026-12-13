@@ -16,6 +16,10 @@
 #                  (the Sentry), not the guest: startup, program starts, CPU loop
 #   gopreempt      experiment 2: GODEBUG=asyncpreemptoff=1 in the guest on a
 #                  cold go build (needs GO_BIN and TOOL_MOUNT, as phase5)
+#   hugepages      win 2 A/B: GVX_HUGEPAGES=off vs on (needs a gvx with the
+#                  gvx-hugepages patch and shmem_enabled advise or better):
+#                  anon faults, program starts, cold go build; peak host
+#                  ShmemHugePages proves huge pages were used
 # Every gvx case runs on systrap, and on KVM when /dev/kvm is usable. The end
 # prints medians of every metric and one verdict per win.
 #
@@ -36,7 +40,7 @@ set -u
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 need RUNGVX IMAGE SAFE_TMP NO_WRITE_PREFIX
 REPS=${REPS:-3}
-SECTIONS=${SECTIONS:-"sysfs mmap memlimit mapcount torch sentrypreempt gopreempt"}
+SECTIONS=${SECTIONS:-"sysfs mmap memlimit mapcount torch sentrypreempt gopreempt hugepages"}
 SIZE_MB=${P14_SIZE_MB:-1024}
 BIG_GB=${P14_BIG_GB:-6}
 MEM_LIMIT=${P14_MEM_LIMIT:-768m}
@@ -422,7 +426,7 @@ EOF
     for ((r = 1; r <= REPS; r++)); do
       rec torch host imports bash -c "$TWICE" sh "$PYH" "$WD/imp.py" host
       for c in $CASES; do
-        rec torch "$c" imports gv "$c" "${ENVM[@]}" -v "$WD:$WD:ro" "$IMAGE" sh -c "$TWICE" sh "$PYH" "$WD/imp.py" "$c"
+        rec torch "$c" imports gv "$c" "${ENVM[@]}" --mount "type=bind,src=$WD,dst=$WD,readonly,perms=host" "$IMAGE" sh -c "$TWICE" sh "$PYH" "$WD/imp.py" "$c"
       done
     done
   else
@@ -473,6 +477,55 @@ printf "R\t%s\t%s\tgo_build_cold_ms\t%d\t\n" "$C" "$L" $(( (e - s) / 1000000 ));
   else
     echo "  skipped: set GO_BIN and TOOL_MOUNT (as for phase5)"
   fi
+fi
+
+# ---------------------------------------------------------------- hugepages
+# hp_rec <case> <label> <cmd...>: rec under hugepages, plus the peak host-wide
+# ShmemHugePages (MiB) during the run. Host-wide, so other programs that use
+# shmem huge pages add noise; the off runs show that baseline.
+hp_rec() {
+  local c=$1 l=$2; shift 2
+  local f=$WD/hp.$BASHPID sp
+  ( mx=0; while :; do v=$(awk '/^ShmemHugePages/{print $2}' /proc/meminfo); [ "$v" -gt "$mx" ] && { mx=$v; echo "$mx" >"$f"; }; sleep 0.1; done ) &
+  sp=$!
+  rec hugepages "$c" "$l" "$@"
+  kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
+  printf 'R\thugepages\t%s\t%s\tshmem_huge_peak_mb\t%d\t\n' "$c" "$l" $(( $(cat "$f" 2>/dev/null || echo 0) / 1024 )) | tee -a "$RES"
+  rm -f "$f"
+}
+if has hugepages; then
+  sh=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/shmem_enabled)
+  sec "hugepages: GVX_HUGEPAGES=off vs on (host shmem_enabled=$sh)"
+  case $sh in
+    advise|within_size|always|force) ;;
+    *) echo "  note: shmem_enabled=$sh, so on and off should match (a control run)" ;;
+  esac
+  HPGO='set -e; h=$(mktemp -d); cd "$h"; printf "package main\nimport \"fmt\"\nfunc main(){ fmt.Println(1) }\n" > m.go
+s=$(date +%s%N); GOCACHE="$h/cache" GOTOOLCHAIN=local GOPROXY=off HOME="$h" "$GOEXE" build -o m m.go; e=$(date +%s%N)
+printf "R\t%s\t%s\tgo_build_cold_ms\t%d\t\n" "$C" "$L" $(( (e - s) / 1000000 )); rm -rf "$h"'
+  SAMPLE=1
+  for ((r = 1; r <= REPS; r++)); do
+    for c in $CASES; do
+      for v in off on; do
+        SENV=(env -u GODEBUG GVX_HUGEPAGES=$v)
+        for ((i = 1; i <= STARTS; i++)); do
+          rec hugepages "$c" "$v-start" gv "$c" "$IMAGE" /bin/true
+        done 2>&1 | grep -v $'\trc\t0\t' | grep -v $'\tmaps_\|_max_mb\t'
+        hp_rec "$c" "$v" gv "$c" "${MNT[@]}" "$IMAGE" "$B" alloc "$c" "$v" "$SIZE_MB"
+        hp_rec "$c" "$v-spawn" gv "$c" "${MNT[@]}" "$IMAGE" "$B" spawn "$c" "$v" "$SPAWNS"
+        if [ -n "${GO_BIN:-}" ] && [ -n "${TOOL_MOUNT:-}" ]; then
+          hp_rec "$c" "$v-gobuild" gv "$c" -e C="$c" -e L="$v" -e GOEXE="$GO_BIN" \
+            -v "$TOOL_MOUNT:$TOOL_MOUNT:ro" "$IMAGE" bash -c "$HPGO"
+        fi
+      done
+    done
+  done
+  SENV=(env -u GODEBUG)
+  SAMPLE=0
+  for ((r = 1; r <= REPS; r++)); do
+    rec hugepages host default "$B" alloc host default "$SIZE_MB"
+  done
+  [ -n "${GO_BIN:-}" ] && [ -n "${TOOL_MOUNT:-}" ] || echo "  go build skipped: set GO_BIN and TOOL_MOUNT (as for phase5)"
 fi
 
 # ---------------------------------------------------------------- summary
@@ -570,4 +623,19 @@ if has gopreempt; then
     [ -z "$g0" ] && continue
     echo "EXP 2 guest asyncpreemptoff $c: cold go build ${g0} -> ${g1:-n/a} ms ($(pct "$g1" "$g0"))"
   done
+fi
+
+if has hugepages; then
+  for c in $CASES; do
+    ha=$(med hugepages "$c" on shmem_huge_peak_mb); hb=$(med hugepages "$c" off shmem_huge_peak_mb)
+    echo "WIN 2 $c: shmem huge pages peak off ${hb:-n/a} MiB, on ${ha:-n/a} MiB$( [ "${ha:-0}" -le "${hb:-0}" ] && echo ' (on did not use huge pages: check shmem_enabled and the gvx build)')"
+    for m in -start:wall_ms :alloc_ms -spawn:spawn_us -gobuild:go_build_cold_ms; do
+      sfx=${m%%:*}; met=${m#*:}
+      a=$(med hugepages "$c" "on$sfx" "$met"); b=$(med hugepages "$c" "off$sfx" "$met")
+      [ -n "$a$b" ] && echo "  ${sfx#-}${sfx:+ }$met: off ${b:-n/a}, on ${a:-n/a} ($(pct "$a" "$b"))"
+    done
+    a=$(med hugepages "$c" on shmem_max_mb); b=$(med hugepages "$c" off shmem_max_mb)
+    echo "  memory cost: sandbox RssShmem peak off ${b:-n/a} MiB, on ${a:-n/a} MiB ($(pct "$a" "$b"))"
+  done
+  echo "  host alloc: $(med hugepages host default alloc_ms) ms"
 fi
