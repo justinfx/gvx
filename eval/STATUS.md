@@ -307,3 +307,12 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
 - Experiments: Sentry `GODEBUG=asyncpreemptoff=1` (runsc does this on KVM, gvx does not); guest `asyncpreemptoff` on a cold go build.
 - `eval/phase14-perf-wins.sh` runs all of it (sections sysfs, mmap, memlimit, mapcount, torch, sentrypreempt, gopreempt) and prints medians and verdicts. Dry run in a Linux container with a stand-in rungvx passed; not run on the test host yet. Set `P14_LOCAL_DIR=/tmp/$USER` for the local-disk case and the sparse file.
 - Next: run phase14 on the test host; build win 1 if the mmap verdict confirms it.
+
+### phase14 first run (2026-12-13, e1f7f73e)
+
+- Win 1, measured: touching a 1 GiB mapped file on a bind mount takes 1.7 to 2.5 s in the sandbox vs about 65 ms on the host (25 to 40x), on NFS and local disk alike. The same file in guest tmpfs takes 0.13 s (systrap) and 0.55 s (KVM).
+- Mapping the file again with its chunks already cached costs the same 2.1 to 2.6 s, so the cost is per fault (about 140 us per 64 KiB chunk), not the copy (measured; per-fault reason is inference). Direct host-fd mapping would remove both.
+- Memory, measured: the mapped file is killed under `--memory 768m` like anon memory, so cached chunks count against the limit. Touching 6 GiB of a sparse file raised sandbox shmem to 6 GiB; peak host mappings 399, far below 65530.
+- Experiments 1 and 2, measured: Sentry and guest asyncpreemptoff changed results by under 6% with mixed signs; the host baseline moved by the same amount. Dropped.
+- Cold go build: host 2.5 s, KVM 4.5 s, systrap 6.2 s.
+- Torch sandbox rows failed (work dir mounted without perms=host); fixed in 730dec90, rerun pending with the hugepages A/B.

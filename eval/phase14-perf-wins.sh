@@ -559,8 +559,8 @@ if has mmap; then
       hr=$(med mmap "$c" "hostfs-share-$order" remap_ms)
       tf=$(med mmap "$c" "tmpfs-$order" first_ms)
       ho=$(med mmap host "share-$order" first_ms)
-      per=$(awk -v f="$hf" -v r="$hr" -v n="$chunks" 'BEGIN{if (f=="" || r=="") print "n/a"; else printf "%.1f", (f-r)*1000/n}')
-      echo "WIN 1 mmap $c $order: hostfs first touch ${hf:-n/a} ms, tmpfs proxy ${tf:-n/a} ms ($(ratio "$hf" "$tf")x), host ${ho:-n/a} ms ($(ratio "$hf" "$ho")x); chunk fill about $per us per 64 KiB"
+      per=$(awk -v f="$hf" -v r="$hr" -v n="$chunks" 'BEGIN{if (f=="" || r=="") print "n/a"; else printf "%.1f", r*1000/n}')
+      echo "WIN 1 mmap $c $order: hostfs first touch ${hf:-n/a} ms, tmpfs proxy ${tf:-n/a} ms ($(ratio "$hf" "$tf")x), host ${ho:-n/a} ms ($(ratio "$hf" "$ho")x); about $per us per 64 KiB chunk even when cached (remap ${hr:-n/a} ms)"
       if [ "$order" = seq ]; then eval "PER_$c=\$per"; fi
       if [ -n "$LWD" ]; then
         lf=$(med mmap "$c" "hostfs-local-$order" first_ms); lh=$(med mmap host "local-$order" first_ms)
