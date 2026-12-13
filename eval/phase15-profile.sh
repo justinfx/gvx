@@ -14,6 +14,7 @@
 #   torch    import torch from the host python (as phase9 and phase14)
 #   walk     find -printf over the torch install tree (stat of every entry)
 #   gobuild  cold go build of a one-file program (needs GO_BIN and TOOL_MOUNT)
+#   pyc      (opt-in) python -v bytecode cache hits, stale and unwritable caches
 #
 # Needs a rungvx built with GVX_CPUPROFILE (branch rungvx-cpuprofile) for the
 # prof step. Writes only in a fresh directory under SAFE_TMP (checked against
@@ -94,13 +95,18 @@ WL[walk]='s=$(date +%s%N); n=$(find "$WALK" -printf "%s\n" | wc -l); e=$(date +%
 WL[gobuild]='h=$(mktemp -d); cd "$h"; printf "package main\nimport \"fmt\"\nfunc main(){ fmt.Println(1) }\n" > m.go
 s=$(date +%s%N); GOCACHE="$h/cache" GOTOOLCHAIN=local GOPROXY=off HOME="$h" "$GOEXE" build -o m m.go; e=$(date +%s%N); rm -rf "$h"
 echo "R ms $(( (e - s) / 1000000 ))"'
+# pyc (not in the default WORKLOADS): python -v on import torch; counts
+# bytecode cache hits, stale caches and failed cache writes, and names the
+# first stale or unwritable file.
+WL[pyc]='v=${VT:-/tmp}/p15v.txt; s=$(date +%s%N); "$PYH" -v -c "import torch" 2>"$v"; e=$(date +%s%N)
+echo "R ms $(( (e - s) / 1000000 )) pyc_ok=$(grep -c " matches " "$v") stale=$(grep -c "bytecode is stale" "$v") cannot_write=$(grep -c "could not create" "$v") source_loads=$(grep -c "code object from .*\.py'"'"'$" "$v") first=$(grep -m1 -E "bytecode is stale|could not create" "$v" | tr -s " " "_")"; rm -f "$v"'
 WLENV=(-e "PYH=$PYH" -e "WALK=$WALK" -e "GOEXE=${GO_BIN:-go}")
 
 gv() { # gv <case> <workload> [env...]: one sandbox run of the workload
   local c=$1 w=$2; shift 2
   env "$@" "$RUNGVX" run --backend="$c" -net=none "${ENVM[@]}" "${WLENV[@]}" "$IMAGE" sh -c "${WL[$w]}" </dev/null
 }
-hostrun() { PYH=$PYH WALK=$WALK GOEXE=${GO_BIN:-go} sh -c "${WL[$1]}" </dev/null; }
+hostrun() { VT=$WD PYH=$PYH WALK=$WALK GOEXE=${GO_BIN:-go} sh -c "${WL[$1]}" </dev/null; }
 
 # ---------------------------------------------------------------- info
 sec "info"
