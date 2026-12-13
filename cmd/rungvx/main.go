@@ -16,11 +16,41 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"runtime/pprof"
 
 	"z.gfire.dev/gvx/pkg/rungvx"
 )
 
+// cpuProfileEnv names a file prefix for a Go CPU profile of the whole rungvx
+// process, which runs the Sentry. The profile goes to <prefix>.<pid>. The file
+// is created before the sandbox locks down host file creation.
+const cpuProfileEnv = "GVX_CPUPROFILE"
+
 func main() {
-	os.Exit(rungvx.Main(os.Args[1:]))
+	stop := startCPUProfile(os.Getenv(cpuProfileEnv))
+	code := rungvx.Main(os.Args[1:])
+	stop()
+	os.Exit(code)
+}
+
+func startCPUProfile(prefix string) func() {
+	if prefix == "" {
+		return func() {}
+	}
+	f, err := os.Create(fmt.Sprintf("%s.%d", prefix, os.Getpid()))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rungvx: %s: %v\n", cpuProfileEnv, err)
+		return func() {}
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		fmt.Fprintf(os.Stderr, "rungvx: %s: %v\n", cpuProfileEnv, err)
+		f.Close()
+		return func() {}
+	}
+	return func() {
+		pprof.StopCPUProfile()
+		f.Close()
+	}
 }
