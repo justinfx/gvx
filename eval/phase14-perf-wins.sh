@@ -277,8 +277,9 @@ rec() {
     "$@" </dev/null >"$o" 2>&1 &
     pid=$!
     sample_tree "$pid" "$o.samp" &
+    local sp=$!
     wait "$pid"; rc=$?
-    wait
+    wait "$sp"
   else
     "$@" </dev/null >"$o" 2>&1; rc=$?
   fi
