@@ -22,14 +22,15 @@ import (
 	"z.gfire.dev/gvx/pkg/sentry/devices/nvproxy/nvconf"
 )
 
-// cuInit on Pascal GPUs issues these. Without them it fails with
-// CUDA_ERROR_INVALID_VALUE.
+// cuInit on Pascal GPUs issues the control and UVM calls; without them it
+// fails with CUDA_ERROR_INVALID_VALUE. cuCtxCreate then allocates the Pascal
+// channel, copy and compute classes.
 func TestPreVoltaInitCalls(t *testing.T) {
 	Init()
 	n := 0
 	ForEachSupportDriver(func(v nvconf.DriverVersion, _ Checksums) {
 		n++
-		_, uvm, ctrl, _, ok := SupportedIoctlsNumbers(v)
+		_, uvm, ctrl, alloc, ok := SupportedIoctlsNumbers(v)
 		if !ok {
 			t.Fatalf("%v: no ABI", v)
 		}
@@ -43,6 +44,14 @@ func TestPreVoltaInitCalls(t *testing.T) {
 			}
 			if _, ok := info.UvmInfos[ioc]; !ok {
 				t.Errorf("%v: UVM ioctl %d has no info", v, ioc)
+			}
+		}
+		for _, c := range []nvgpu.ClassID{nvgpu.PASCAL_CHANNEL_GPFIFO_A, nvgpu.PASCAL_DMA_COPY_A, nvgpu.PASCAL_DMA_COPY_B, nvgpu.PASCAL_COMPUTE_A, nvgpu.PASCAL_COMPUTE_B} {
+			if _, ok := alloc[uint32(c)]; !ok {
+				t.Errorf("%v: class %#x has no handler", v, c)
+			}
+			if _, ok := info.AllocationInfos[c]; !ok {
+				t.Errorf("%v: class %#x has no info", v, c)
 			}
 		}
 		cmd := uint32(nvgpu.NV90E6_CTRL_CMD_MASTER_GET_ERROR_INTR_OFFSET_MASK)
