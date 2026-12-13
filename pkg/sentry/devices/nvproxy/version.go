@@ -1418,11 +1418,16 @@ func Init() {
 		// GET_CPU_COHERENT_RANGE.
 		v595_44_02 := addUnsupportedDriverABI(595, 44, 02, func() *driverABI {
 			abi := v590_48_01()
+			// UVM system-wide atomics were removed in 595.44.02.
+			delete(abi.uvmIoctl, nvgpu.UVM_ENABLE_SYSTEM_WIDE_ATOMICS)
+			delete(abi.uvmIoctl, nvgpu.UVM_DISABLE_SYSTEM_WIDE_ATOMICS)
 			abi.controlCmd[nvgpu.NV2080_CTRL_CMD_FB_GET_REMAPPED_BANKS] = ctrlHandler(rmControlSimple, compUtil)
 			abi.controlCmd[nvgpu.NV90E7_CTRL_CMD_BBX_GET_TIME_DATA] = ctrlHandler(rmControlSimple, nvconf.CapGraphics)
 			prevGetInfo := abi.getInfo
 			abi.getInfo = func() *DriverABIInfo {
 				info := prevGetInfo()
+				delete(info.UvmInfos, nvgpu.UVM_ENABLE_SYSTEM_WIDE_ATOMICS)
+				delete(info.UvmInfos, nvgpu.UVM_DISABLE_SYSTEM_WIDE_ATOMICS)
 				info.ControlInfos[nvgpu.NV2080_CTRL_CMD_FB_GET_REMAPPED_BANKS] = simpleIoctlInfo("NV2080_CTRL_CMD_FB_GET_REMAPPED_BANKS", "NV2080_CTRL_FB_GET_REMAPPED_BANKS_PARAMS")
 				info.ControlInfos[nvgpu.NV90E7_CTRL_CMD_BBX_GET_TIME_DATA] = simpleIoctlInfo("NV90E7_CTRL_CMD_BBX_GET_TIME_DATA", "NV90E7_CTRL_BBX_GET_TIME_DATA_PARAMS")
 				return info

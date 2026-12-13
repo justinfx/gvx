@@ -38,12 +38,13 @@ func TestPreVoltaInitCalls(t *testing.T) {
 		if !ok {
 			t.Fatalf("%v: no ABI info", v)
 		}
+		// The driver removed UVM system-wide atomics in 595.44.02.
+		wantAtomics := nvconf.NewDriverVersion(595, 44, 2).IsGreaterThan(v)
 		for _, ioc := range []uint32{nvgpu.UVM_ENABLE_SYSTEM_WIDE_ATOMICS, nvgpu.UVM_DISABLE_SYSTEM_WIDE_ATOMICS} {
-			if _, ok := uvm[ioc]; !ok {
-				t.Errorf("%v: UVM ioctl %d has no handler", v, ioc)
-			}
-			if _, ok := info.UvmInfos[ioc]; !ok {
-				t.Errorf("%v: UVM ioctl %d has no info", v, ioc)
+			_, hasHandler := uvm[ioc]
+			_, hasInfo := info.UvmInfos[ioc]
+			if hasHandler != wantAtomics || hasInfo != wantAtomics {
+				t.Errorf("%v: UVM ioctl %d: handler %v, info %v, want %v", v, ioc, hasHandler, hasInfo, wantAtomics)
 			}
 		}
 		for _, c := range []nvgpu.ClassID{nvgpu.PASCAL_CHANNEL_GPFIFO_A, nvgpu.PASCAL_DMA_COPY_A, nvgpu.PASCAL_DMA_COPY_B, nvgpu.PASCAL_COMPUTE_A, nvgpu.PASCAL_COMPUTE_B} {
