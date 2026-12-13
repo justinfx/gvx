@@ -122,12 +122,14 @@ HAVE_STRACE=0; command -v strace >/dev/null && HAVE_STRACE=1
 echo "host strace: $([ $HAVE_STRACE = 1 ] && echo yes || echo 'no (host syscall tables skipped)')"
 [ -n "$KEEP" ] && echo "keeping raw files in $KEEP"
 
-sec "preflight: trace and profile on /bin/true"
+sec "preflight: trace and profile on /bin/true, separately"
 for c in $CASES; do
-  o=$(env GVX_STRACE=1 GVX_CPUPROFILE="$WD/pre-$c" "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1)
-  printf '  %-7s rc=%s output_lines=%s trace_lines=%s profile=%s\n' "$c" "$?" "$(printf '%s\n' "$o" | wc -l)" \
-    "$(printf '%s\n' "$o" | grep -c ' X [a-z_0-9]*(')" "$(cd "$WD" && ls -l pre-"$c".* 2>/dev/null | awk '{printf "%s:%sB ", $NF, $5}')"
-  printf '%s\n' "$o" | head -n 5 | sed 's/^/  | /'
+  o=$(env GVX_STRACE=1 "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1); rc=$?
+  printf '  %-7s trace:   rc=%s output_lines=%s trace_lines=%s\n' "$c" "$rc" "$(printf '%s\n' "$o" | wc -l)" "$(printf '%s\n' "$o" | grep -c ' X [a-z_0-9]*(')"
+  printf '%s\n' "$o" | grep -v 'special region\|mmio:' | tail -n 6 | sed 's/^/  | /'
+  o=$(env GVX_CPUPROFILE="$WD/pre-$c" "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1); rc=$?
+  printf '  %-7s profile: rc=%s files=%s\n' "$c" "$rc" "$(cd "$WD" && ls -l pre-"$c".* 2>/dev/null | awk '{printf "%s:%sB ", $NF, $5}')"
+  [ "$rc" = 0 ] || printf '%s\n' "$o" | grep -v 'special region\|mmio:' | tail -n 6 | sed 's/^/  | /'
 done
 [ "${P15_PREFLIGHT_ONLY:-0}" = 1 ] && exit 0
 
