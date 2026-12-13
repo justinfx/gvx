@@ -26,7 +26,8 @@
 #
 # Optional env: REPS (3), WORKLOADS, CASES (systrap kvm), HOST_PYTHON (python3),
 # MOUNT_ROOTS, P15_TOP (30 rows per table), P15_KEEP_DIR, P15_STEPS (time strace
-# prof).
+# prof; add procs for the GOMAXPROCS comparison), P15_PROCS (default 8 4 2;
+# "default" leaves GOMAXPROCS unset).
 
 set -u
 
@@ -141,6 +142,36 @@ for w in $WORKLOADS; do
       printf '  %-7s %s\n' "$c" "$(gv "$c" "$w" 2>&1 | grep '^R ' | cut -d' ' -f3-)"
     done
   done
+  fi
+
+  if step procs; then
+  # GOMAXPROCS for rungvx (the Sentry's Go runtime, not the guest). CPU is the
+  # user+system time of rungvx and its waited children from bash's time; on
+  # systrap the stub processes are not waited for, so its CPU column is low.
+  sec "$w: GOMAXPROCS (in-guest ms, rungvx wall s, rungvx CPU s, CPU/wall)"
+  pf=$WD/procs-$w.txt; : >"$pf"
+  for ((r = 1; r <= REPS; r++)); do
+    for c in $CASES; do
+      for p in ${P15_PROCS:-default 8 4 2}; do
+        pe=(); [ "$p" = default ] || pe=(GOMAXPROCS="$p")
+        t=$( { TIMEFORMAT='T %R %U %S'; time gv "$c" "$w" ${pe[@]+"${pe[@]}"} >"$WD/po" 2>&1; } 2>&1 | grep '^T ' )
+        ms=$(grep '^R ' "$WD/po" | awk '{print $3}')
+        read -r _ wall u s <<<"$t"
+        cpu=$(awk -v u="$u" -v s="$s" 'BEGIN{printf "%.2f", u + s}')
+        ratio=$(awk -v c="$cpu" -v w="$wall" 'BEGIN{printf "%.2f", (w > 0) ? c / w : 0}')
+        printf '  %-7s procs=%-7s %6s ms  wall %6s  cpu %6s  cpu/wall %s\n' "$c" "$p" "${ms:-?}" "$wall" "$cpu" "$ratio"
+        echo "$c $p ${ms:-0} $wall $cpu $ratio" >>"$pf"
+      done
+    done
+  done
+  echo "  medians:"
+  sort -k1,1 -k2,2 "$pf" | awk '
+    function med(a, n,   i, j, t) { for (i = 2; i <= n; i++) for (j = i; j > 1 && a[j-1] > a[j]; j--) { t = a[j]; a[j] = a[j-1]; a[j-1] = t }
+      return (n % 2) ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2 }
+    function flush() { if (k != "") printf "  %-22s %6.0f ms  wall %6.2f  cpu %6.2f  cpu/wall %.2f\n", k, med(m, n), med(w, n), med(cp, n), med(rt, n); n = 0 }
+    { key = $1 " procs=" $2; if (key != k) { flush(); k = key }
+      n++; m[n] = $3; w[n] = $4; cp[n] = $5; rt[n] = $6 }
+    END { flush() }'
   fi
 
   for c in $CASES; do
