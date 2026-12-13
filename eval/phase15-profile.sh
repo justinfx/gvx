@@ -2,12 +2,13 @@
 # Phase 15: where does the remaining sandbox time go? For each workload, on
 # each backend and on the host:
 #   time     REPS timed runs
-#   strace   one run with GVX_STRACE=1 (the Sentry's own syscall trace); per
-#            syscall: count, errors, total and mean time. The trace slows the
-#            run, so read the shares, not the absolute times
+#   strace   one run under strace -f -c inside the guest (gVisor implements
+#            ptrace): per syscall count, errors and time. The counts are exact;
+#            the times are inflated by ptrace, so read the shares
 #   prof     one run with GVX_CPUPROFILE (a Go CPU profile of rungvx, which
 #            runs the Sentry); top functions by flat and cumulative time
 #   host     strace -f -c of the same command when strace is installed
+# The walk warms the host NFS cache once before timing.
 # Workloads (WORKLOADS, default all):
 #   torch    import torch from the host python (as phase9 and phase14)
 #   walk     find -printf over the torch install tree (stat of every entry)
@@ -86,32 +87,6 @@ gv() { # gv <case> <workload> [env...]: one sandbox run of the workload
 }
 hostrun() { PYH=$PYH WALK=$WALK GOEXE=${GO_BIN:-go} sh -c "${WL[$1]}" </dev/null; }
 
-# strace_table <file>: per syscall from the Sentry trace exit lines.
-strace_table() {
-  awk -v top="$TOP" '
-    / X [a-z_0-9]+\(/ {
-      if (!match($0, / X [a-z_0-9]+\(/)) next
-      name = substr($0, RSTART + 3, RLENGTH - 4)
-      d = $NF; gsub(/[()]/, "", d)
-      us = 0
-      if (sub(/ns$/, "", d)) us = d / 1000
-      else if (sub(/(µs|us)$/, "", d)) us = d + 0
-      else if (sub(/ms$/, "", d)) us = d * 1000
-      else if (d ~ /m[0-9.]+s$/) { sub(/s$/, "", d); split(d, a, "m"); us = (a[1] * 60 + a[2]) * 1e6 }
-      else if (sub(/s$/, "", d)) us = d * 1e6
-      n[name]++; t[name] += us; all++; tall += us
-      if ($0 ~ /errno=/) err[name]++
-    }
-    END {
-      printf "  syscalls %d, time in syscalls %.0f ms (traced, inflated)\n", all, tall / 1000
-      printf "  %-20s %9s %8s %10s %9s %6s\n", "syscall", "count", "errors", "total_ms", "mean_us", "share"
-      for (k in n) printf "%s %d %d %.1f %.1f %.1f\n", k, n[k], err[k], t[k] / 1000, t[k] / n[k], (tall ? 100 * t[k] / tall : 0)
-    }' "$1" | {
-    IFS= read -r l1; echo "$l1"; IFS= read -r l2; echo "$l2"
-    sort -k4,4gr | head -n "$TOP" | awk '{printf "  %-20s %9d %8d %10.1f %9.1f %5.1f%%\n", $1, $2, $3, $4, $5, $6}'
-  }
-}
-
 # ---------------------------------------------------------------- info
 sec "info"
 echo "image=$IMAGE cases=$CASES reps=$REPS workloads=$WORKLOADS"
@@ -122,11 +97,8 @@ HAVE_STRACE=0; command -v strace >/dev/null && HAVE_STRACE=1
 echo "host strace: $([ $HAVE_STRACE = 1 ] && echo yes || echo 'no (host syscall tables skipped)')"
 [ -n "$KEEP" ] && echo "keeping raw files in $KEEP"
 
-sec "preflight: trace and profile on /bin/true, separately"
+sec "preflight: CPU profile on /bin/true"
 for c in $CASES; do
-  o=$(env GVX_STRACE=1 "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1); rc=$?
-  printf '  %-7s trace:   rc=%s output_lines=%s trace_lines=%s\n' "$c" "$rc" "$(printf '%s\n' "$o" | wc -l)" "$(printf '%s\n' "$o" | grep -c ' X [a-z_0-9]*(')"
-  printf '%s\n' "$o" | grep -v 'special region\|mmio:' | tail -n 6 | sed 's/^/  | /'
   o=$(env GVX_CPUPROFILE="$WD/pre-$c" "$RUNGVX" run --backend="$c" -net=none "$IMAGE" /bin/true </dev/null 2>&1); rc=$?
   printf '  %-7s profile: rc=%s files=%s\n' "$c" "$rc" "$(cd "$WD" && ls -l pre-"$c".* 2>/dev/null | awk '{printf "%s:%sB ", $NF, $5}')"
   [ "$rc" = 0 ] || printf '%s\n' "$o" | grep -v 'special region\|mmio:' | tail -n 6 | sed 's/^/  | /'
@@ -139,6 +111,7 @@ for w in $WORKLOADS; do
   fi
   [ -n "${WL[$w]:-}" ] || { sec "$w: unknown workload"; continue; }
 
+  [ "$w" = walk ] && hostrun walk >/dev/null 2>&1
   sec "$w: time (ms, in-guest, excludes sandbox start)"
   for ((r = 1; r <= REPS; r++)); do
     printf '  host    %s\n' "$(hostrun "$w" 2>&1 | grep '^R ' | cut -d' ' -f3-)"
@@ -148,13 +121,17 @@ for w in $WORKLOADS; do
   done
 
   for c in $CASES; do
-    sec "$w on $c: Sentry syscall trace (GVX_STRACE=1)"
+    sec "$w on $c: in-guest strace -f -c (ptrace in the sandbox; counts are exact, times inflated)"
     f=$WD/strace-$w-$c.log
-    gv "$c" "$w" GVX_STRACE=1 >"$f" 2>&1
-    echo "  traced run: $(grep '^R ' "$f" | cut -d' ' -f3-) ms; $(wc -l <"$f") output lines"
-    strace_table "$f"
-    if ! grep -q ' X [a-z_0-9]*(' "$f"; then
-      echo "  no trace lines; first output lines:"; grep -v '^R ' "$f" | head -n 8 | sed 's/^/  | /'
+    env "$RUNGVX" run --backend="$c" -net=none "${ENVM[@]}" "${WLENV[@]}" -e "WLSRC=${WL[$w]}" "$IMAGE" sh -c \
+      'command -v strace >/dev/null || { echo NOSTRACE; exit 0; }; strace -f -c -S time -o /tmp/p15.st sh -c "$WLSRC" >/dev/null 2>&1; echo ===ST; cat /tmp/p15.st' \
+      </dev/null >"$f" 2>&1
+    if grep -q '^NOSTRACE' "$f"; then
+      echo "  skipped: no strace in $IMAGE"
+    elif grep -q '^===ST' "$f"; then
+      sed -n '/^===ST/,$p' "$f" | sed 1d | head -n $((TOP + 2)) | sed 's/^/  /'
+    else
+      echo "  failed; last output lines:"; tail -n 8 "$f" | sed 's/^/  | /'
     fi
     [ -n "$KEEP" ] && gzip -c "$f" >"$KEEP/strace-$w-$c.log.gz"
 
