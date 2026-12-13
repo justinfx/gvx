@@ -145,7 +145,8 @@ for w in $WORKLOADS; do
       echo "  skipped: no strace on the host"
     else
       env "$RUNGVX" run --backend="$c" -net=none "${ENVM[@]}" "${WLENV[@]}" --mount "type=bind,src=$ST,dst=/opt/p15st,readonly,perms=host" -e "WLSRC=${WL[$w]}" -e ST=/opt/p15st "$IMAGE" sh -c \
-        'LD_LIBRARY_PATH="$ST/lib" "$ST/strace" -E LD_LIBRARY_PATH -f -c -S time -o /tmp/p15.st sh -c "$WLSRC" >/dev/null 2>&1; echo "===ST rc=$?"; cat /tmp/p15.st' \
+        'if [ -n "${LD_LIBRARY_PATH+x}" ]; then keep="LD_LIBRARY_PATH=$LD_LIBRARY_PATH"; else keep=LD_LIBRARY_PATH; fi
+LD_LIBRARY_PATH="$ST/lib" "$ST/strace" -E "$keep" -f -c -S time -o /tmp/p15.st sh -c "$WLSRC" >/tmp/p15.out 2>&1; echo "===ST rc=$? $(grep "^R " /tmp/p15.out | cut -d" " -f3-)"; cat /tmp/p15.st' \
         </dev/null >"$f" 2>&1
       if grep -q '^===ST' "$f"; then
         grep '^===ST' "$f" | sed 's/^===ST /  strace /'
