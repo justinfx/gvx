@@ -359,3 +359,9 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
   - torch import: systrap 5.36 -> 5.40 s (no change); KVM 3.24 -> 3.04 s (-6%). Host 1.83 s. The chunk fill was a small share of the torch gap; the rest is per-call and fault cost (inference).
   - phase15 times with win 1: torch systrap 5.4 s, KVM 3.3 s; go build systrap 5.7 s, KVM 4.1 s; walk unchanged. Earlier phase15 run was a different session and load, so only a loose comparison.
   - Side effect: the in-guest RSS of torch's .so files reads 3,773 MiB (whole files) instead of 197 MiB, because a translation covers the whole mapped range. Host memory is unchanged; only guest-reported RSS. Same as the gofer default (source): gofer maps the whole range for host-FD files and caps it only with the opt-in `limitHostFDTranslation` mount option (`maxFillRange`, 64 KiB). Leaving the code as is; mention in the PR.
+- GOMAXPROCS for rungvx on KVM (phase15 procs step, 56bc42e2 script, 8fb2a074 build, medians of 3, measured):
+  - go build: unset 4.06 s, 19.0 s CPU; 8: 4.13 s, 18.1 s; 4: 4.00 s, 17.1 s; 2: 4.54 s (+12%), 17.0 s.
+  - torch: unset 3.34 s, 30.0 s CPU (7.6 cores per wall second); 8: 3.37 s, 27.0 s; 4: 3.30 s, 26.5 s; 2: 3.32 s, 26.2 s.
+  - walk: no change (about 0.8 s CPU in every setting).
+  - A cap of 4 saves 10 to 12% of CPU with no change in time; 2 slows go build. Not worth a patch. Dropped.
+  - The CPU figure includes the guest's own work on the vCPU threads (go build compiles in parallel). No host CPU baseline was taken, so how much of it is gvx overhead is not measured.
