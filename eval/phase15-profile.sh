@@ -3,8 +3,9 @@
 # each backend and on the host:
 #   time     REPS timed runs
 #   strace   one run under strace -f -c inside the guest (gVisor implements
-#            ptrace): per syscall count, errors and time. The counts are exact;
-#            the times are inflated by ptrace, so read the shares
+#            ptrace), using the host strace and its libraries copied into the
+#            work dir, so the image needs none: per syscall count, errors and
+#            time. The counts are exact; ptrace inflates the times
 #   prof     one run with GVX_CPUPROFILE (a Go CPU profile of rungvx, which
 #            runs the Sentry); top functions by flat and cumulative time
 #   host     strace -f -c of the same command when strace is installed
@@ -23,7 +24,8 @@
 #   ./phase15-profile.sh 2>&1 | tee phase15.txt
 #
 # Optional env: REPS (3), WORKLOADS, CASES (systrap kvm), HOST_PYTHON (python3),
-# MOUNT_ROOTS, P15_TOP (30 rows per table), P15_KEEP_DIR.
+# MOUNT_ROOTS, P15_TOP (30 rows per table), P15_KEEP_DIR, P15_STEPS (time strace
+# prof).
 
 set -u
 
@@ -33,6 +35,8 @@ REPS=${REPS:-3}
 WORKLOADS=${WORKLOADS:-"torch walk gobuild"}
 HOST_PYTHON=${HOST_PYTHON:-python3}
 TOP=${P15_TOP:-30}
+STEPS=${P15_STEPS:-"time strace prof"}
+step() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
 command -v go >/dev/null || { [ -n "${GO_BIN:-}" ] && export PATH="$(dirname "$GO_BIN"):$PATH"; }
 command -v go >/dev/null || { echo "FATAL: go not found (needed for go tool pprof); put it on PATH or set GO_BIN"; exit 1; }
 
@@ -70,6 +74,17 @@ for v in PATH LD_LIBRARY_PATH PYTHONPATH PYTHONHOME VIRTUAL_ENV CONDA_PREFIX; do
   [ -n "${!v:-}" ] && ENVM+=(-e "$v=${!v}")
 done
 ENVM+=(-e HOME=/tmp -e "USER=${USER:-$(id -un)}" -e "LOGNAME=${LOGNAME:-$(id -un)}")
+
+# Host strace for the guest: the binary and its libraries (except the C
+# library and the loader, which the image has) under $WD/st, mounted read only
+# at /opt/p15st with perms=host (the work dir itself sits under a mount root
+# without perms=host, where --user=host cannot read it).
+ST=
+if step strace && command -v strace >/dev/null; then
+  mkdir -p "$WD/st/lib" && cp "$(command -v strace)" "$WD/st/strace" &&
+    ldd "$(command -v strace)" | awk '/=> \//{print $3}' | grep -v -e '/libc\.so' -e '/ld-linux' |
+    while read -r l; do cp -L "$l" "$WD/st/lib/"; done && ST=$WD/st
+fi
 
 # Each workload is a shell snippet run by sh -c; it prints one R line with
 # its own time, so the times exclude sandbox start.
@@ -112,6 +127,7 @@ for w in $WORKLOADS; do
   [ -n "${WL[$w]:-}" ] || { sec "$w: unknown workload"; continue; }
 
   [ "$w" = walk ] && hostrun walk >/dev/null 2>&1
+  if step time; then
   sec "$w: time (ms, in-guest, excludes sandbox start)"
   for ((r = 1; r <= REPS; r++)); do
     printf '  host    %s\n' "$(hostrun "$w" 2>&1 | grep '^R ' | cut -d' ' -f3-)"
@@ -119,22 +135,29 @@ for w in $WORKLOADS; do
       printf '  %-7s %s\n' "$c" "$(gv "$c" "$w" 2>&1 | grep '^R ' | cut -d' ' -f3-)"
     done
   done
+  fi
 
   for c in $CASES; do
+    if step strace; then
     sec "$w on $c: in-guest strace -f -c (ptrace in the sandbox; counts are exact, times inflated)"
     f=$WD/strace-$w-$c.log
-    env "$RUNGVX" run --backend="$c" -net=none "${ENVM[@]}" "${WLENV[@]}" -e "WLSRC=${WL[$w]}" "$IMAGE" sh -c \
-      'command -v strace >/dev/null || { echo NOSTRACE; exit 0; }; strace -f -c -S time -o /tmp/p15.st sh -c "$WLSRC" >/dev/null 2>&1; echo ===ST; cat /tmp/p15.st' \
-      </dev/null >"$f" 2>&1
-    if grep -q '^NOSTRACE' "$f"; then
-      echo "  skipped: no strace in $IMAGE"
-    elif grep -q '^===ST' "$f"; then
-      sed -n '/^===ST/,$p' "$f" | sed 1d | head -n $((TOP + 2)) | sed 's/^/  /'
+    if [ -z "$ST" ]; then
+      echo "  skipped: no strace on the host"
     else
-      echo "  failed; last output lines:"; tail -n 8 "$f" | sed 's/^/  | /'
+      env "$RUNGVX" run --backend="$c" -net=none "${ENVM[@]}" "${WLENV[@]}" --mount "type=bind,src=$ST,dst=/opt/p15st,readonly,perms=host" -e "WLSRC=${WL[$w]}" -e ST=/opt/p15st "$IMAGE" sh -c \
+        'LD_LIBRARY_PATH="$ST/lib" "$ST/strace" -E LD_LIBRARY_PATH -f -c -S time -o /tmp/p15.st sh -c "$WLSRC" >/dev/null 2>&1; echo "===ST rc=$?"; cat /tmp/p15.st' \
+        </dev/null >"$f" 2>&1
+      if grep -q '^===ST' "$f"; then
+        grep '^===ST' "$f" | sed 's/^===ST /  strace /'
+        sed -n '/^===ST/,$p' "$f" | sed 1d | head -n $((TOP + 2)) | sed 's/^/  /'
+      else
+        echo "  failed; last output lines:"; tail -n 8 "$f" | sed 's/^/  | /'
+      fi
+      [ -n "$KEEP" ] && gzip -c "$f" >"$KEEP/strace-$w-$c.log.gz"
     fi
-    [ -n "$KEEP" ] && gzip -c "$f" >"$KEEP/strace-$w-$c.log.gz"
+    fi
 
+    step prof || continue
     sec "$w on $c: Sentry CPU profile (GVX_CPUPROFILE)"
     p=$WD/prof-$w-$c
     gv "$c" "$w" GVX_CPUPROFILE="$p" >"$p.out" 2>&1
@@ -152,7 +175,7 @@ for w in $WORKLOADS; do
     fi
   done
 
-  if [ "$HAVE_STRACE" = 1 ]; then
+  if [ "$HAVE_STRACE" = 1 ] && step strace; then
     sec "$w on host: strace -f -c"
     PYH=$PYH WALK=$WALK GOEXE=${GO_BIN:-go} strace -f -c -S time -o "$WD/hoststrace-$w" sh -c "${WL[$w]}" </dev/null >/dev/null 2>&1
     head -n $((TOP + 2)) "$WD/hoststrace-$w" | sed 's/^/  /'
