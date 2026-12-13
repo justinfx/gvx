@@ -336,3 +336,8 @@ Warm `run true` p50, systrap / KVM: eval-v34 49 / 130 ms; eval (v0.35) 55 / 258 
   - No stalls in any rep. Caveat (inference): earlier runs had just compacted memory; on a fragmented host `defer` falls back to small pages, so the gain shrinks but does not turn into a stall.
 - Under `advise` + `defer` the gvx auto policy turns huge pages on, so these numbers are what the patch ships. Ask to IT: `shmem_enabled=advise`, `defrag=defer`.
 - Huge page tests (72f0c88a), measured on the test host: `TestHugepagesGuestMemoryIntact`, `TestHugepagesMemoryLimit` and `TestHugepagesCheckpointRestore` pass on systrap and KVM under both `never`/`madvise` (forced huge page units, small host pages) and `advise`/`defer` (real huge pages). With real huge pages the 256 MiB fill-and-check runs took 0.10 s (systrap) and 0.18 s (KVM) vs 0.51 s and 0.46 s, and checkpoint/restore 0.5 s vs 1.0 to 1.1 s. The open gaps for an upstream PR (restore, --memory, systrap shared section) are closed; the `GVX_HUGEPAGES=on` override is left for maintainers to keep or drop.
+
+## phase15: profile the remaining gap (2026-12-13)
+
+- Before drafting PRs, find whether any gvx-side change can narrow the gaps win 1 and win 2 leave: torch import (about 1 s beyond win 1), tree walks (3.2x / 6x), cold go build.
+- `eval/phase15-profile.sh`: per workload (torch, walk, gobuild) and backend, timed runs, the Sentry syscall trace (`GVX_STRACE=1`) summarized per syscall, a Go CPU profile of rungvx (`GVX_CPUPROFILE`, branch `rungvx-cpuprofile`), and host `strace -c` when installed. Not yet run.
